@@ -34,7 +34,7 @@ See the [firmware 4.0 support matrix](docs/FIRMWARE_4_CHANNELS.md) for the chann
 | **Binary sensor** | Generic read-only BinaryStatus |
 | **Media player** | Gira Audio and Sonos.Audio playback, volume, optional mute, track navigation and track/playlist metadata. Playlist selection and cover art are outside the current scope. |
 | **Switch** | On/off |
-| **Light** | On/off, brightness (dimming), color temperature (tunable white), RGB/W color |
+| **Light** | On/off, brightness (dimming), color temperature (tunable white), RGB/W color, Philips Hue lights from the GPA project |
 | **Cover** | Open, close, stop, set position, set tilt (slat) position — for roller shutters and venetian blinds |
 | **Climate** | Current temperature, target temperature, the heating or cooling mode reported by Gira, off if the controller supports it, preset modes (Comfort, Eco/Night, Away/Standby, Protection), temperature range and step from the GPA project |
 | **Scene** | Activate a numbered Gira scene |
@@ -48,6 +48,7 @@ Behind the scenes, the following Gira function types are mapped automatically:
 - `de.gira.schema.functions.KNX.Light` → Light
 - `de.gira.schema.functions.ColoredLight` → Light
 - `de.gira.schema.functions.TunableLight` → Light
+- `de.gira.schema.functions.Hue.Light` → Light
 - `de.gira.schema.functions.Covering` → Cover
 - `de.gira.schema.functions.KNX.HeatingCooling` → Climate
 - `de.gira.schema.functions.KNX.FanCoil` → Climate
