@@ -20,7 +20,10 @@ It exposes lights, covers, and room thermostats as native Home Assistant entitie
 - Download diagnostics from the integration entry to see the server model, firmware, API version, function counts and time of the last successful request.
 - Gira scenes appear under their function device when the server supplies a scene number and writable recall datapoint. Each activation sends the published number once.
 - v3 can suppress value callbacks after an event storm. A read-only reconciliation every five minutes recovers current states while callbacks are missing. It does not reset the server's protection or recover intermediate events.
-- HTTP 429 starts a five-second request cooldown. Commands are not automatically replayed. Invalid-token responses start reauthentication; access denied to an individual UID does not.
+- HTTP 429 starts a five-second request cooldown. Commands are not automatically replayed. An invalid-token response reloads the entry once, which registers the client again with the stored credentials. Reauthentication starts only if that fails. Access denied to an individual UID does neither.
+- When the server does not respond, a second check about ten seconds later decides whether all entities become unavailable. Home Assistant then checks about every 30 seconds and refreshes readable states when the server is back. On an idle installation the five-minute check notices the outage.
+- If the startup event after a server restart is lost, the five-minute interval confirms readiness on v3 and v2. v2 has no other regular state refresh.
+- Callbacks that arrive while the entry is loading are answered with HTTP 503. Gira would unregister the client after a 404.
 
 See [Local development](docs/DEVELOPMENT.md) for the reproducible HA runtime, HTTPS simulator, tests and the hardware checks still required before release.
 
@@ -146,6 +149,12 @@ The dialog logs fixed outcome messages without credentials or session data.
 **Setup fails with "Cannot determine an HTTPS URL".**
 For an existing Gira One entry, open its menu under **Settings → Devices & services** and select **Reconfigure**. Enter a reachable HTTPS base URL, or clear the override to resume automatic selection. Home Assistant must already serve HTTPS directly or through a reachable reverse proxy.
 
+**The Gira One Server has a new address.**
+Open the entry's menu under **Settings → Devices & services**, select **Reconfigure** and enter the new address. Devices, entities and automations are kept. Home Assistant first checks that most known devices exist at the new address and otherwise changes nothing. Add a different server as a new entry instead.
+
+**All Gira entities are unavailable.**
+The Gira One Server does not respond. Check its power, network and address. The entities return on their own once the server answers. Until then, Home Assistant skips actions for unavailable entities.
+
 **Setup fails with "invalid_auth".**
 Double-check the Gira One username and password. Note that some Gira user roles cannot register new API clients.
 
@@ -158,8 +167,8 @@ The Gira Server cannot reach Home Assistant on the callback URL. Verify:
 - Port forwarding / reverse proxy passes through to Home Assistant.
 - No firewall rule is blocking outbound HTTPS from the Gira Server to Home Assistant.
 
-**Password changed on the Gira side.**
-The integration will detect the invalid token and start a reauth flow automatically — a notification will appear in Home Assistant prompting for new credentials.
+**User or password changed on the Gira side.**
+A changed password alone keeps the existing token valid. If the user was renamed or deleted, the token becomes invalid. The integration then registers again with the stored credentials. If Gira rejects them, a notification in Home Assistant prompts for new ones.
 
 ## Support & Contribution
 

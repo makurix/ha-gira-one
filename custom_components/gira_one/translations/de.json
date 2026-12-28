@@ -23,12 +23,14 @@
         }
       },
       "reconfigure": {
-        "title": "Callback-Adresse ändern",
+        "title": "Server- oder Callback-Adresse ändern",
         "description": "Automatisch ermittelte HTTPS-Adresse: **{detected_url}**. Ein Strich bedeutet, dass keine Adresse gefunden wurde.",
         "data": {
+          "host": "Server IP Adresse",
           "callback_url": "Manuelle Callback-Basisadresse"
         },
         "data_description": {
+          "host": "Hat der Server eine neue Adresse, gib sie hier ein. Geräte, Entitäten und Automationen bleiben erhalten. Die gespeicherten Zugangsdaten werden verwendet.",
           "callback_url": "Für die automatische Erkennung leer lassen. Bei Bedarf die vom Gira-Server erreichbare HTTPS-Adresse von Home Assistant mit optionalem Port eingeben. Die Callback-Pfade werden automatisch ergänzt."
         }
       }
@@ -41,7 +43,8 @@
       "api_error": "Ein unerwarteter API-Fehler ist aufgetreten.",
       "unknown": "Ein unbekannter Fehler ist aufgetreten.",
       "invalid_callback_url": "Gib eine erreichbare HTTPS-Basisadresse mit Host und optionalem Port ein. Entferne Pfad, Zugangsdaten und URL-Parameter.",
-      "callback_url_required": "Keine HTTPS-Adresse gefunden. Gib hier die HTTPS-Basisadresse von Home Assistant ein."
+      "callback_url_required": "Keine HTTPS-Adresse gefunden. Gib hier die HTTPS-Basisadresse von Home Assistant ein.",
+      "different_server": "Unter dieser Adresse läuft ein anderes Gira-Projekt: Die meisten bekannten Geräte gibt es dort nicht. Es wurde nichts geändert. Füge einen weiteren Server als neuen Eintrag hinzu."
     },
     "abort": {
       "already_configured": "Dieser Gira One Server ist bereits konfiguriert.",

@@ -39,6 +39,9 @@ class GiraApiRequestError(GiraApiClientError):
 class GiraApiClient:
     """Gira IoT REST API Client."""
 
+    # Cleared during an outage; commands are still sent and report their failure.
+    available = True
+
     def __init__(
         self,
         host: str,
@@ -58,6 +61,7 @@ class GiraApiClient:
         self._token: str | None = None
         self._client_id: str | None = None
         self._auth_error_callback = auth_error_callback
+        self._connection_error_callback: Callable[[], None] | None = None
         self._api_version = API_VERSION
         self._rate_limit_until = 0.0
         self.last_success: datetime | None = None
@@ -122,10 +126,12 @@ class GiraApiClient:
                     response_data = {}
         except aiohttp.ClientError as err:
             _LOGGER.debug("Request failed for %s %s", method, log_url)
+            self._report_connection_error()
             msg = "Request failed while communicating with Gira."
             raise GiraApiConnectionError(msg) from err
         except TimeoutError as err:
             _LOGGER.debug("Request timed out for %s %s", method, log_url)
+            self._report_connection_error()
             msg = f"Request timed out: {log_url}"
             raise GiraApiConnectionError(msg) from err
 
@@ -176,6 +182,9 @@ class GiraApiClient:
             if status_code == 429:
                 # Failed-auth quotas refill within five seconds. Never replay writes.
                 self._rate_limit_until = asyncio.get_running_loop().time() + 5
+            if status_code > 500:
+                # The gateway answers, but the REST service behind it does not.
+                self._report_connection_error()
             msg = f"API Error {status_code}: [{error_code}] {error_message}"
             raise GiraApiRequestError(msg, status_code=status_code)
 
@@ -185,6 +194,14 @@ class GiraApiClient:
     def set_auth_error_callback(self, callback: Callable[[], None] | None) -> None:
         """Set or clear the auth error callback."""
         self._auth_error_callback = callback
+
+    def set_connection_error_callback(self, callback: Callable[[], None]) -> None:
+        """Set the callback for requests the server did not answer."""
+        self._connection_error_callback = callback
+
+    def _report_connection_error(self) -> None:
+        if self._connection_error_callback:
+            self._connection_error_callback()
 
     def disable_auth_error_callback(self) -> None:
         """Disable the auth error callback to prevent reload loops during cleanup."""

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import datetime, timedelta
 from typing import Any
@@ -57,6 +58,7 @@ VALUE_CALLBACK_PATH = f"/api/{DOMAIN}/value_callback"
 
 # Used to signal entities that new data is available
 SIGNAL_DATA_UPDATE = f"{DOMAIN}_data_update"
+SIGNAL_AVAILABILITY = f"{DOMAIN}_availability"
 
 
 def _build_location_map(locations: list[dict[str, Any]]) -> dict[str, str]:
@@ -110,18 +112,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     client_id = entry.data["client_id"]
     access_token = entry.data["access_token"]
 
-    @callback
-    def _handle_auth_error() -> None:
-        """Handle an authentication error reported by the API client.
-
-        This starts a reauth flow so the user can re-enter credentials
-        without having to delete and re-add the integration.
-        """
-        _LOGGER.warning(
-            "Gira API reported an authentication error; starting reauth flow"
-        )
-        entry.async_start_reauth(hass)
-
     api_client = GiraApiClient(host, username, password, hass)
     api_client.set_credentials(token=access_token, client_id=client_id)
 
@@ -163,19 +153,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     _LOGGER.info("Successfully connected to Gira IoT API and fetched UI config")
 
-    # Activate auth error callback only after setup succeeds.
-    # During setup, token refresh is handled inline — firing the callback
-    # would start a spurious reauth flow.
-    api_client.set_auth_error_callback(_handle_auth_error)
-
     # The hub device must exist before any child device references it via
     # 'via_device_id', so register it first and keep its registry id around.
     hub_device_id = await _async_register_device(hass, entry, api_client)
 
     refresh = _StateRefresh(hass, entry.entry_id, api_client)
     changes = _ConfigChange(hass, entry.entry_id, api_client, config_uid)
+
+    @callback
+    def _recovered() -> None:
+        refresh.startup()
+        changes.request()
+
+    monitor = _ServerMonitor(hass, entry.entry_id, api_client, _recovered)
     hass.data[DOMAIN][entry.entry_id] = {
         "changes": changes,
+        "monitor": monitor,
         "refresh": refresh,
         DATA_API_CLIENT: api_client,
         DATA_UI_CONFIG: ui_config,
@@ -193,6 +186,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "is reachable from the Gira One Server via an HTTPS URL"
         )
 
+    api_client.set_connection_error_callback(monitor.check)
+
     # Register callbacks before loading platforms, so a failed attempt can retry cleanly.
     _async_cleanup_stale_devices(hass, entry, ui_config)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -200,11 +195,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _async_assign_missing_areas(hass, entry, location_map)
 
     async def _refresh_states(_now: datetime) -> None:
+        # The monitor is already probing and reconciles when the server returns.
+        if not api_client.available:
+            return
         # The event announcing a configuration change can be lost on any version.
         changes.request()
-        # v3 may suppress callbacks after an event storm without notifying clients.
-        if api_client.api_version != API_VERSION:
-            return
         # A startup callback can itself be lost. Confirm readiness before
         # re-enabling value reads on the regular five-minute interval.
         if refresh.waiting_for_startup:
@@ -214,7 +209,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 return
             if refresh.waiting_for_startup:
                 refresh.startup()
-        else:
+        # v3 may suppress callbacks after an event storm without notifying clients.
+        elif api_client.api_version == API_VERSION:
             refresh.request()
 
     entry.async_on_unload(
@@ -236,6 +232,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
     )
 
+    # Only now: a rejected token during setup would reload without HA's retry delay.
+    api_client.set_auth_error_callback(changes.reload)
     return True
 
 
@@ -284,7 +282,7 @@ class _ConfigChange:
         try:
             current = await self.client.get_ui_config_uid()
         except GiraApiAuthError:
-            pass  # Reloading registers the client again with the stored credentials.
+            pass
         except GiraApiClientError as err:
             # Without a readable UID there is no evidence of a change: keep running.
             if retries < 2:
@@ -297,6 +295,13 @@ class _ConfigChange:
                 if self.check_again:
                     self._schedule(0, 0)
                 return
+        self.reload()
+
+    @callback
+    def reload(self) -> None:
+        """Reload once, also for a rejected token: setup registers the client again."""
+        if self.stopped or self.reloading:
+            return
         self.reloading = True
         # Reload unloads this coordinator. Keep it outside the cancellable read.
         self.hass.async_create_task(self._reload())
@@ -369,6 +374,73 @@ class _StateRefresh:
             self.task.cancel()
             with suppress(asyncio.CancelledError):
                 await self.task
+
+
+class _ServerMonitor:
+    """Tell an outage from a single failed request and wait for the server's return."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry_id: str,
+        client: GiraApiClient,
+        recovered: Callable[[], None],
+    ) -> None:
+        self.hass = hass
+        self.entry_id = entry_id
+        self.client = client
+        self.recovered = recovered
+        self.timer: asyncio.TimerHandle | None = None
+        self.task: asyncio.Task | None = None
+        self.stopped = False
+
+    @callback
+    def check(self) -> None:
+        """Probe the server soon, unless a probe is already pending or running."""
+        if not self.stopped and self.timer is None:
+            self._schedule(10)
+
+    def _schedule(self, delay: int) -> None:
+        self.timer = self.hass.loop.call_later(delay, self._start)
+
+    def _start(self) -> None:
+        self.task = self.hass.async_create_task(self._probe())
+
+    async def _probe(self) -> None:
+        was_available = available = self.client.available
+        try:
+            # Unlike the info endpoint, this one is refused while the server is locked.
+            await self.client.get_ui_config_uid()
+            available = True
+        except GiraApiConnectionError:
+            available = False
+        except GiraApiRequestError as err:
+            # Any other reply comes from the server, but does not end an outage yet.
+            if err.status_code and err.status_code > 500:
+                available = False
+        except GiraApiAuthError:
+            pass  # The client reports this itself, which reloads the entry.
+        if available:
+            self.timer = None
+        else:
+            self._schedule(30)
+        if available == was_available:
+            return
+        self.client.available = available
+        async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY}_{self.entry_id}")
+        if available:
+            _LOGGER.info("Gira One Server is available again")
+            self.recovered()
+        else:
+            _LOGGER.warning("Gira One Server does not respond")
+
+    def stop(self) -> None:
+        """Cancel probing before unloading the entry."""
+        self.stopped = True
+        if self.timer:
+            self.timer.cancel()
+        if self.task:
+            self.task.cancel()
 
 
 async def _async_refresh_states(
@@ -547,6 +619,7 @@ async def _async_cleanup_resources(
 
     await entry_data["changes"].stop()
     await entry_data["refresh"].stop()
+    entry_data["monitor"].stop()
 
     # Prevent re-auth loop during cleanup
     api_client.disable_auth_error_callback()
@@ -631,6 +704,9 @@ class BaseGiraCallbackView(HomeAssistantView):
         )
 
         if not api_client or not api_client.token:
+            # Gira unregisters the client after a 404, so a reload must not send one.
+            if self.hass.config_entries.async_get_entry(self.entry_id):
+                return self.json_message("Entry not loaded", status_code=503)
             _LOGGER.warning(
                 "Callback received for unconfigured entry %s", self.entry_id
             )

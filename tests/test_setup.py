@@ -153,6 +153,7 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(flow, "async_set_unique_id", new_callable=AsyncMock),
             patch.object(flow, "_abort_if_unique_id_configured"),
+            patch.object(flow, "_async_abort_entries_match"),
             patch.object(flow, "async_create_entry") as create,
         ):
             await flow.async_step_user(creds)
@@ -180,18 +181,20 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
         flow = GiraOneConfigFlowHandler()
         flow.hass = self.hass
         original = self.entry.data.copy()
+        host = {"host": original["host"]}
+        self.entry.title = "Gira"
         self.hass.config.internal_url = None
         with (
             patch.object(flow, "_get_reconfigure_entry", return_value=self.entry),
             patch.object(flow, "async_update_reload_and_abort") as reload_entry,
         ):
-            form = await flow.async_step_reconfigure({})
+            form = await flow.async_step_reconfigure(host)
             self.assertEqual(
                 form["errors"], {CONF_CALLBACK_URL: "callback_url_required"}
             )
             reload_entry.assert_not_called()
             await flow.async_step_reconfigure(
-                {CONF_CALLBACK_URL: "https://[fd00::1]:8443/"}
+                {**host, CONF_CALLBACK_URL: "https://[fd00::1]:8443/"}
             )
             self.entry.data = reload_entry.call_args.kwargs["data"]
             self.assertEqual(
@@ -199,10 +202,10 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
                 {**original, CONF_CALLBACK_URL: "https://[fd00::1]:8443"},
             )
             form = await flow.async_step_reconfigure()
-            field = next(iter(form["data_schema"].schema))
-            self.assertEqual(
-                field.description["suggested_value"], self.entry.data[CONF_CALLBACK_URL]
-            )
+            for field in form["data_schema"].schema:
+                self.assertEqual(
+                    field.description["suggested_value"], self.entry.data[field]
+                )
             self.hass.config.internal_url = "https://auto.example"
-            await flow.async_step_reconfigure({CONF_CALLBACK_URL: ""})
-            reload_entry.assert_called_with(self.entry, data=original)
+            await flow.async_step_reconfigure({**host, CONF_CALLBACK_URL: ""})
+            reload_entry.assert_called_with(self.entry, title="Gira", data=original)

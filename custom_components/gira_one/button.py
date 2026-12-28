@@ -15,6 +15,7 @@ from .const import (
     DATA_UI_CONFIG,
     DOMAIN,
 )
+from .entity import GiraAvailability
 
 
 async def async_setup_entry(
@@ -47,6 +48,7 @@ async def async_setup_entry(
         if point and len(commands) == 1 and commands[0] in ("On", "Off"):
             buttons.append(
                 GiraButton(
+                    entry,
                     data[DATA_API_CLIENT],
                     fn,
                     point,
@@ -58,7 +60,7 @@ async def async_setup_entry(
     async_add_entities(buttons)
 
 
-class GiraButton(ButtonEntity):
+class GiraButton(GiraAvailability, ButtonEntity):
     """Send a single configured trigger value on press."""
 
     _attr_has_entity_name = True
@@ -66,6 +68,7 @@ class GiraButton(ButtonEntity):
 
     def __init__(
         self,
+        config_entry: ConfigEntry,
         client: GiraApiClient,
         fn: dict,
         point: str,
@@ -74,7 +77,8 @@ class GiraButton(ButtonEntity):
         area: str | None,
     ) -> None:
         """Bind the button to its function and command."""
-        self._client = client
+        self._config_entry_id = config_entry.entry_id
+        self._api = client
         self._point = point
         self._command = command
         self._attr_unique_id = fn["uid"]
@@ -90,7 +94,7 @@ class GiraButton(ButtonEntity):
     async def async_press(self) -> None:
         """Trigger the configured action without replaying failed requests."""
         try:
-            accepted = await self._client.set_value(self._point, self._command)
+            accepted = await self._api.set_value(self._point, self._command)
         except GiraApiClientError as err:
             raise HomeAssistantError("Gira trigger failed") from err
         if not accepted:
