@@ -36,7 +36,7 @@ See the [firmware 4.0 support matrix](docs/FIRMWARE_4_CHANNELS.md) for the chann
 | **Switch** | On/off |
 | **Light** | On/off, brightness (dimming), color temperature (tunable white), RGB/W color |
 | **Cover** | Open, close, stop, set position, set tilt (slat) position — for roller shutters and venetian blinds |
-| **Climate** | Current temperature, target temperature, HVAC mode, preset modes (Comfort, Eco/Night, Away/Standby, Protection) |
+| **Climate** | Current temperature, target temperature, the heating or cooling mode reported by Gira, off if the controller supports it, preset modes (Comfort, Eco/Night, Away/Standby, Protection), temperature range and step from the GPA project |
 | **Scene** | Activate a numbered Gira scene |
 | **Sensor** | Current and target temperature per climate function, plus read-only NumericFloatStatus with a unit when supplied by the project. Percentages named "feucht…" or "humid…" are classified as humidity with long-term statistics |
 
@@ -52,6 +52,13 @@ Behind the scenes, the following Gira function types are mapped automatically:
 - `de.gira.schema.functions.KNX.HeatingCooling` → Climate
 - `de.gira.schema.functions.KNX.FanCoil` → Climate
 - `de.gira.schema.functions.SaunaHeating` → Climate
+
+### Heating and cooling
+
+Without an on/off data point, Gira alone decides between heating and cooling. Home
+Assistant then offers only the mode Gira last reported. Automations and scenes that
+set the other mode fail, so set the target temperature or preset instead. Target
+temperatures outside the range from the GPA project are rejected.
 
 ### Gira icons
 
