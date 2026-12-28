@@ -109,6 +109,17 @@ class GiraApiClient:
                     json=json_data,
                     auth=auth,
                 )
+                status_code = response.status
+                _LOGGER.debug(
+                    "Response status from %s %s: %s", method, log_url, status_code
+                )
+                try:
+                    response_data = await response.json()
+                except (ValueError, aiohttp.ContentTypeError):
+                    # An empty body with 200 OK often means success without data.
+                    if await response.text(errors="replace"):
+                        _LOGGER.warning("Non-JSON response from %s", log_url)
+                    response_data = {}
         except aiohttp.ClientError as err:
             _LOGGER.debug("Request failed for %s %s", method, log_url)
             msg = "Request failed while communicating with Gira."
@@ -117,20 +128,6 @@ class GiraApiClient:
             _LOGGER.debug("Request timed out for %s %s", method, log_url)
             msg = f"Request timed out: {log_url}"
             raise GiraApiConnectionError(msg) from err
-
-        status_code = response.status
-        _LOGGER.debug("Response status from %s %s: %s", method, log_url, status_code)
-
-        try:
-            response_data = await response.json()
-        except (ValueError, aiohttp.ContentTypeError, aiohttp.ClientResponseError):
-            response_text = await response.text()
-            if not response_text:
-                # Empty response body with 200 OK often means success but no data for Gira APIs
-                response_data = {}
-            else:
-                _LOGGER.warning("Non-JSON response from %s", log_url)
-                response_data = {}
 
         if response_data is None:
             response_data = {}
@@ -262,6 +259,10 @@ class GiraApiClient:
         status, data = await self._request(
             "GET", f"/{self._api_version}/uiconfig", params=params
         )
+        if not isinstance(data.get("functions"), list):
+            raise GiraApiRequestError(
+                "Gira returned no usable UI configuration.", status_code=status
+            )
         return data
 
     async def get_value(self, uid: str) -> dict[str, Any]:
@@ -276,12 +277,21 @@ class GiraApiClient:
         return uid if isinstance(uid, str) and uid else None
 
     async def get_function_values(self, function: dict[str, Any]) -> dict[str, Any]:
-        """Read individual readable DPs; some firmware rejects function-UID reads."""
+        """Read individual readable DPs; some firmware rejects function-UID reads.
+
+        A DP the server cannot serve is skipped. Errors affecting every request are raised.
+        """
         values = []
         for datapoint in function.get("dataPoints", []):
             if not datapoint.get("canRead"):
                 continue
-            data = await self.get_value(datapoint["uid"])
+            try:
+                data = await self.get_value(datapoint["uid"])
+            except GiraApiRequestError as err:
+                # A gateway error (above 500) means the whole REST service is down.
+                if err.status_code in (423, 429) or err.status_code > 500:
+                    raise
+                continue
             values.extend(data.get("values", []))
         return {"values": values}
 

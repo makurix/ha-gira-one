@@ -15,7 +15,8 @@ It exposes lights, covers, and room thermostats as native Home Assistant entitie
 
 - The API version is detected during initial configuration, integration setup/reload and removal. Existing config entries, client IDs and entity unique IDs are preserved.
 - v3 callback registration enables `batchEvents`; every event in a callback batch is processed. v2 registration omits that option.
-- Registration tests both HTTPS callback routes. HA retries setup if the return path is unavailable. After a Gira startup, HA refreshes readable states. UI and project change events trigger a configuration UID check before reloading the entry.
+- Registration tests both HTTPS callback routes. HA retries setup if the return path is unavailable. After a Gira startup, HA refreshes readable states. UI and project change events, a Gira startup and a five-minute interval check the configuration UID. The entry reloads only when that UID has changed.
+- An unreadable data point is skipped during reconciliation. If Gira reports no supported functions at all, existing devices are kept.
 - Download diagnostics from the integration entry to see the server model, firmware, API version, function counts and time of the last successful request.
 - Gira scenes appear under their function device when the server supplies a scene number and writable recall datapoint. Each activation sends the published number once.
 - v3 can suppress value callbacks after an event storm. A read-only reconciliation every five minutes recovers current states while callbacks are missing. It does not reset the server's protection or recover intermediate events.
