@@ -38,8 +38,18 @@ def normalize_callback_url(value: str) -> str | None:
     return f"https://{url.netloc}"
 
 
+def detect_callback_urls(hass: HomeAssistant) -> list[str]:
+    """Return usable HA addresses, those inside the home network first."""
+    urls = [_detect(hass, prefer_external) for prefer_external in (False, True)]
+    return list(dict.fromkeys(url for url in urls if url))
+
+
 def detect_callback_url(hass: HomeAssistant) -> str | None:
-    """Use the same HA URL preferences in the form and at runtime."""
+    """Return the address tried first, for display in the form."""
+    return next(iter(detect_callback_urls(hass)), None)
+
+
+def _detect(hass: HomeAssistant, prefer_external: bool) -> str | None:
     try:
         url = get_url(
             hass,
@@ -47,7 +57,7 @@ def detect_callback_url(hass: HomeAssistant) -> str | None:
             allow_internal=True,
             allow_external=True,
             allow_ip=True,
-            prefer_external=True,
+            prefer_external=prefer_external,
         )
     except NoURLAvailableError:
         return None

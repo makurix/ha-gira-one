@@ -104,5 +104,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "no_callbacks": {
+      "title": "Gira no longer reports state changes",
+      "description": "Home Assistant found several changes that the Gira One Server did not report. States are now updated only every five minutes.\n\nAfter more than 500 changes within five seconds, Gira stops reporting until it is restarted. Restart the Gira One Server. If the message returns, check that the server can reach the HTTPS address of Home Assistant."
+    }
   }
 }

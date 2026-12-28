@@ -125,6 +125,14 @@ class GiraBaselineTests(unittest.IsolatedAsyncioTestCase):
             ) as response:
                 self.assertEqual(response.status, 200)
             self.assertEqual(dispatch.call_count, 2)
+            refresh = self.hass.data[DOMAIN]["test-entry"]["refresh"]
+            self.assertIs(refresh.delivered, True)
+            refresh.delivered = False
+            async with self.session.post(
+                url, json={"token": TOKEN, "events": []}
+            ) as response:
+                self.assertEqual(response.status, 200)
+            self.assertIs(refresh.delivered, False)
             self.assertEqual(dispatch.call_args_list[0].args[-2:], ("aaab", "1"))
 
     async def register_test_callbacks(self) -> bool:
@@ -137,7 +145,9 @@ class GiraBaselineTests(unittest.IsolatedAsyncioTestCase):
     async def callback_url(self) -> str:
         """Expose the integration's actual callback view on a temporary port."""
         self.client.set_credentials(TOKEN, "urn:homeassistant:test")
-        self.hass.data[DOMAIN] = {"test-entry": {DATA_API_CLIENT: self.client}}
+        self.hass.data[DOMAIN] = {
+            "test-entry": {DATA_API_CLIENT: self.client, "refresh": Mock()}
+        }
         app = web.Application()
         view = GiraValueCallbackView(self.hass, "test-entry")
         app.router.add_post(

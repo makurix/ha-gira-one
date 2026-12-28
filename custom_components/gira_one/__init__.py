@@ -18,6 +18,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 
@@ -28,7 +29,7 @@ from .api import (
     GiraApiConnectionError,
     GiraApiRequestError,
 )
-from .callback_url import detect_callback_url, normalize_callback_url
+from .callback_url import detect_callback_urls, normalize_callback_url
 from .const import (
     API_VERSION,
     CONF_CALLBACK_URL,
@@ -52,6 +53,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 _AREAS_ASSIGNED = "areas_assigned"
+_ISSUE_NO_CALLBACKS = "no_callbacks"
 
 SERVICE_CALLBACK_PATH = f"/api/{DOMAIN}/service_callback"
 VALUE_CALLBACK_PATH = f"/api/{DOMAIN}/value_callback"
@@ -337,6 +339,9 @@ class _StateRefresh:
         self.pending = False
         self.waiting_for_startup = False
         self.stopped = False
+        self.values: dict[str, Any] = {}
+        self.delivered = False
+        self.missed = 0
 
     @callback
     def request(self) -> None:
@@ -365,11 +370,40 @@ class _StateRefresh:
     async def _run(self) -> None:
         while self.pending:
             self.pending = False
-            await _async_refresh_states(self.hass, self.entry_id, self.client)
+            values = await _async_refresh_states(self.hass, self.entry_id, self.client)
+            self._check_delivery(values)
+
+    @callback
+    def _check_delivery(self, values: dict[str, Any]) -> None:
+        """Report when states keep changing while Gira sends no value events."""
+        changed = any(self.values.get(uid, new) != new for uid, new in values.items())
+        self.values.update(values)
+        if self.delivered:
+            self._clear_issue()
+            self.missed = 0
+        elif changed:
+            self.missed += 1
+            if self.missed == 3:
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    f"{_ISSUE_NO_CALLBACKS}_{self.entry_id}",
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key=_ISSUE_NO_CALLBACKS,
+                )
+        self.delivered = False
+
+    def _clear_issue(self) -> None:
+        if self.missed >= 3:
+            ir.async_delete_issue(
+                self.hass, DOMAIN, f"{_ISSUE_NO_CALLBACKS}_{self.entry_id}"
+            )
 
     async def stop(self) -> None:
         """Reject further requests and finish cancellation before cleanup."""
         self.stopped = True
+        self._clear_issue()
         if self.task and not self.task.done():
             self.task.cancel()
             with suppress(asyncio.CancelledError):
@@ -445,11 +479,15 @@ class _ServerMonitor:
 
 async def _async_refresh_states(
     hass: HomeAssistant, entry_id: str, api_client: GiraApiClient
-) -> None:
-    """Reconcile readable states without writing values or generating Gira events."""
+) -> dict[str, Any]:
+    """Reconcile readable states without writing values or generating Gira events.
+
+    Return the values read from data points that should also send events.
+    """
+    values: dict[str, Any] = {}
     entry_data = hass.data.get(DOMAIN, {}).get(entry_id)
     if not entry_data:
-        return
+        return values
     try:
         for function in entry_data[DATA_UI_CONFIG].get("functions", []):
             if function.get("functionType") not in GIRA_FUNCTION_TYPE_TO_HA_PLATFORM:
@@ -457,7 +495,12 @@ async def _async_refresh_states(
             if not any(dp.get("canRead") for dp in function.get("dataPoints", [])):
                 continue
             data = await api_client.get_function_values(function)
+            with_events = {
+                dp["uid"] for dp in function["dataPoints"] if dp.get("canEvent")
+            }
             for datapoint in data.get("values", []):
+                if datapoint["uid"] in with_events:
+                    values[datapoint["uid"]] = datapoint["value"]
                 async_dispatcher_send(
                     hass,
                     f"{SIGNAL_DATA_UPDATE}_{entry_id}",
@@ -467,6 +510,7 @@ async def _async_refresh_states(
     except GiraApiClientError as err:
         # Stop this pass on errors, including 429, instead of hammering the server.
         _LOGGER.warning("Could not reconcile Gira states: %s", err)
+    return values
 
 
 async def _async_register_device(
@@ -565,20 +609,14 @@ async def _async_register_callbacks(
 ) -> bool:
     """Register callback URLs and views with Home Assistant and the Gira device."""
     override = entry.data.get(CONF_CALLBACK_URL)
-    base_url = (
-        normalize_callback_url(override) if override else detect_callback_url(hass)
+    base_urls = (
+        [normalize_callback_url(override)] if override else detect_callback_urls(hass)
     )
-    if not base_url:
+    if not any(base_urls):
         _LOGGER.error(
             "Cannot determine an HTTPS URL for Gira callbacks. Reconfigure the Gira One entry and enter a reachable HTTPS callback base URL"
         )
         return False
-
-    service_callback_url = f"{base_url}{SERVICE_CALLBACK_PATH}/{entry.entry_id}"
-    value_callback_url = f"{base_url}{VALUE_CALLBACK_PATH}/{entry.entry_id}"
-
-    _LOGGER.info("Registering Gira service callback URL: %s", service_callback_url)
-    _LOGGER.info("Registering Gira value callback URL: %s", value_callback_url)
 
     registered = hass.data.setdefault(f"{DOMAIN}_callback_views", set())
     if entry.entry_id not in registered:
@@ -586,18 +624,24 @@ async def _async_register_callbacks(
         hass.http.register_view(GiraValueCallbackView(hass, entry.entry_id))
         registered.add(entry.entry_id)
 
-    try:
-        if not await api_client.register_callbacks(
-            service_callback_url, value_callback_url
-        ):
+    for base_url in base_urls:
+        _LOGGER.info("Registering Gira callbacks at %s", base_url)
+        try:
+            if await api_client.register_callbacks(
+                f"{base_url}{SERVICE_CALLBACK_PATH}/{entry.entry_id}",
+                f"{base_url}{VALUE_CALLBACK_PATH}/{entry.entry_id}",
+            ):
+                _LOGGER.info("Gira callbacks registered successfully")
+                return True
             _LOGGER.error("Gira callback registration did not succeed")
+        except (GiraApiRequestError, GiraApiConnectionError) as err:
+            # Gira may reach the next address, for example the external one. Its
+            # test of an unreachable address can outlast our own time limit.
+            _LOGGER.warning("Gira rejected callbacks at %s: %s", base_url, err)
+        except GiraApiClientError as err:
+            _LOGGER.error("Failed to register Gira callbacks: %s", err)
             return False
-    except GiraApiClientError as err:
-        _LOGGER.error("Failed to register Gira callbacks: %s", err)
-        return False
-
-    _LOGGER.info("Gira callbacks registered successfully")
-    return True
+    return False
 
 
 async def _async_cleanup_resources(
@@ -783,6 +827,8 @@ class GiraValueCallbackView(BaseGiraCallbackView):
 
     async def process_events(self, events: list, api_client: GiraApiClient) -> None:
         """Process value update events."""
+        if events:
+            self.hass.data[DOMAIN][self.entry_id]["refresh"].delivered = True
         for event_data in events:
             uid = event_data.get("uid")
             value = event_data.get("value")

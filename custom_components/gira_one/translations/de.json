@@ -104,5 +104,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "no_callbacks": {
+      "title": "Gira meldet keine Änderungen mehr",
+      "description": "Home Assistant hat mehrere Änderungen gefunden, die der Gira One Server nicht gemeldet hat. Zustände werden derzeit nur alle fünf Minuten aktualisiert.\n\nNach mehr als 500 Änderungen in fünf Sekunden meldet Gira bis zum nächsten Neustart nichts mehr. Starte den Gira One Server neu. Kommt der Hinweis wieder, prüfe, ob der Server die HTTPS-Adresse von Home Assistant erreicht."
+    }
   }
 }

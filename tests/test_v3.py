@@ -432,12 +432,13 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         release = asyncio.Event()
         second = asyncio.Event()
 
-        async def read(*_args: object) -> None:
+        async def read(*_args: object) -> dict:
             if started.is_set():
                 second.set()
                 await asyncio.Event().wait()
             started.set()
             await release.wait()
+            return {}
 
         with patch(
             "custom_components.gira_one._async_refresh_states", side_effect=read
