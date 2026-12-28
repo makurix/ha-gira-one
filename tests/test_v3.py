@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from inspect import iscoroutinefunction
 from unittest.mock import AsyncMock, Mock, patch
 
+from aiohttp import web
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.exceptions import ConfigEntryNotReady
 
@@ -12,12 +13,18 @@ import tests.test_baseline as baseline
 from custom_components.gira_one import (
     GiraServiceCallbackView,
     GiraValueCallbackView,
+    _async_cleanup_stale_devices,
     _async_refresh_states,
     _ConfigChange,
+    _fetch_ui_config,
     _StateRefresh,
     async_setup_entry,
 )
-from custom_components.gira_one.api import GiraApiAuthError, GiraApiRequestError
+from custom_components.gira_one.api import (
+    GiraApiAuthError,
+    GiraApiConnectionError,
+    GiraApiRequestError,
+)
 from custom_components.gira_one.const import DATA_API_CLIENT, DATA_UI_CONFIG, DOMAIN
 from custom_components.gira_one.light import GiraLight
 from custom_components.gira_one.switch import GiraSwitch
@@ -245,8 +252,9 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         service_url = (await self.callback_url()).rsplit("/", 1)[0] + "/service"
         config = await self.client.get_ui_config()
         refresh = _StateRefresh(self.hass, "test-entry", self.client)
+        changes = Mock()
         self.hass.data[DOMAIN]["test-entry"].update(
-            {DATA_UI_CONFIG: config, "refresh": refresh}
+            {DATA_UI_CONFIG: config, "refresh": refresh, "changes": changes}
         )
         switch = GiraSwitch(
             Mock(entry_id="test-entry"), self.client, config["functions"][0], "hub"
@@ -272,7 +280,9 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             await self.hass.async_block_till_done()
             self.assertFalse(self.simulator.requests)
             self.assertFalse(switch.is_on)
+            changes.request.assert_not_called()
             await event("startup")
+            changes.request.assert_called_once_with()
             self.assertTrue(switch.is_on)
             self.assertEqual(
                 self.simulator.requests, [("GET", "/api/v3/values/aaab", {})]
@@ -301,7 +311,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             (uid, None, 0),
             ("old", None, 1),
             (None, None, 1),
-            (uid, 500, 1),
+            (uid, 500, 0),
         ):
             clock = Mock()
             reload_entry = AsyncMock()
@@ -626,6 +636,14 @@ class GiraV3Tests(baseline.GiraBaselineTests):
                 "custom_components.gira_one.async_track_time_interval",
                 return_value=cancel,
             ) as timer,
+            # Polling must compare against its own endpoint, not this document UID.
+            patch.object(
+                self.client,
+                "get_ui_config",
+                AsyncMock(
+                    return_value={**self.simulator.ui_config("v3"), "uid": "document"}
+                ),
+            ),
         ):
             self.assertTrue(await async_setup_entry(self.hass, entry))
         scheduled_action = timer.call_args.args[1]
@@ -633,10 +651,36 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         self.assertEqual(timer.call_args.args[2], timedelta(minutes=5))
         entry.async_on_unload.assert_any_call(cancel)
         self.simulator.values["aaab"] = "1"
+        reload_entry = AsyncMock()
+        self.hass.config_entries = Mock(async_reload=reload_entry)
+        self.addCleanup(delattr, self.hass, "config_entries")
+        polled = len(self.simulator.requests)
         with patch("custom_components.gira_one.async_dispatcher_send") as dispatch:
             await scheduled_action(datetime.now(UTC))
+            await asyncio.sleep(0)
             await self.hass.async_block_till_done()
             self.assertEqual(dispatch.call_args.args[-2:], ("aaab", "1"))
+        # A configuration change whose event was lost is found by the same job.
+        self.assertIn(
+            ("GET", "/api/v3/uiconfig/uid", {}), self.simulator.requests[polled:]
+        )
+        reload_entry.assert_not_awaited()
+        config = {**self.simulator.ui_config("v3"), "uid": "changed-config"}
+        with patch.object(self.simulator, "ui_config", return_value=config):
+            await scheduled_action(datetime.now(UTC))
+            await asyncio.sleep(0)
+            await self.hass.async_block_till_done()
+        reload_entry.assert_awaited_once_with("test-entry")
+        # v2 has no event storm protection, so it only checks for changes.
+        self.client._api_version = "v2"
+        polled = len(self.simulator.requests)
+        await scheduled_action(datetime.now(UTC))
+        await asyncio.sleep(0)
+        await self.hass.async_block_till_done()
+        self.assertEqual(
+            self.simulator.requests[polled:], [("GET", "/api/v2/uiconfig/uid", {})]
+        )
+        self.client._api_version = "v3"
         self.simulator.callbacks = {"serviceCallback": "https://homeassistant/service"}
         self.hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         await self.hass.async_block_till_done()
@@ -656,3 +700,134 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             await _async_refresh_states(self.hass, "test-entry", self.client)
         dispatch.assert_not_called()
         self.assertEqual(len(self.simulator.requests), 1)
+
+    async def test_failing_datapoint_does_not_block_other_states(self) -> None:
+        """A permanently broken point is skipped; a lock still ends the pass."""
+        await self.client.register_client("urn:homeassistant:test")
+        config = await self.client.get_ui_config()
+        [function] = config["functions"][:1]
+        function["dataPoints"].insert(
+            0, {"uid": "bad", "name": "Status", "canRead": True}
+        )
+        self.hass.data[DOMAIN] = {"test-entry": {DATA_UI_CONFIG: config}}
+        for error, expected in (
+            ((401, "invalidAuth"), 1),
+            ((404, "uidNotFound"), 1),
+            ((422, "unprocessable"), 1),
+            ((500, "generic"), 1),
+            ((423, "locked"), 0),
+            ((502, "badGateway"), 0),
+            ((401, "invalidToken"), 0),
+        ):
+            self.simulator.point_errors["bad"] = error
+            with (
+                self.subTest(error=error),
+                patch("custom_components.gira_one.async_dispatcher_send") as dispatch,
+            ):
+                await _async_refresh_states(self.hass, "test-entry", self.client)
+                self.assertEqual(dispatch.call_count, expected)
+
+    async def test_unusable_ui_config_is_an_error(self) -> None:
+        """A 2xx reply without a configuration must not look like an empty project."""
+        await self.client.register_client("urn:homeassistant:test")
+        for config in ({}, {"uid": "x"}, {"uid": "x", "functions": {}}):
+            with (
+                self.subTest(config=config),
+                patch.object(self.simulator, "ui_config", return_value=config),
+                self.assertRaises(GiraApiRequestError),
+            ):
+                await self.client.get_ui_config()
+
+    async def test_empty_project_keeps_devices(self) -> None:
+        """Lost permissions or an empty reply must not wipe areas and names."""
+        entry = Mock(entry_id="test-entry", unique_id="hub")
+        device = Mock(id="device", identifiers={(DOMAIN, "aaaa")})
+        with patch("custom_components.gira_one.dr") as registry:
+            registry.async_entries_for_config_entry.return_value = [device]
+            update = registry.async_get.return_value.async_update_device
+            _async_cleanup_stale_devices(self.hass, entry, {"functions": []})
+            update.assert_not_called()
+            config = self.simulator.ui_config("v3")
+            _async_cleanup_stale_devices(self.hass, entry, config)
+            update.assert_not_called()
+            config["functions"].pop(0)
+            _async_cleanup_stale_devices(self.hass, entry, config)
+            update.assert_called_once_with(
+                "device", remove_config_entry_id="test-entry"
+            )
+
+    async def test_interrupted_response_body_is_a_connection_error(self) -> None:
+        """Failures after the headers must reach the same handling as before them."""
+
+        async def truncated(request: web.Request) -> web.StreamResponse:
+            response = web.StreamResponse(headers={"Content-Length": "100"})
+            response.content_type = "application/json"
+            await response.prepare(request)
+            await response.write(b"{")
+            request.transport.close()
+            return response
+
+        app = web.Application()
+        app.router.add_get("/api/v3/", truncated)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        self.addAsyncCleanup(runner.cleanup)
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        host, port = runner.addresses[0]
+        self.client.set_credentials(TOKEN, "urn:homeassistant:test")
+        self.client._base_url = f"http://{host}:{port}/api"
+        with self.assertRaises(GiraApiConnectionError):
+            await self.client.get_server_details()
+
+        stalled = Mock(status=200, json=AsyncMock(side_effect=TimeoutError))
+        with (
+            patch.object(self.session, "request", AsyncMock(return_value=stalled)),
+            self.assertRaises(GiraApiConnectionError),
+        ):
+            await self.client.get_server_details()
+
+    async def test_config_check_defers_when_server_is_unreachable(self) -> None:
+        """An outage during the check must not unload a working entry."""
+        runtime = Mock(async_create_task=asyncio.create_task)
+        runtime.config_entries.async_reload = AsyncMock()
+        client = Mock(
+            get_ui_config_uid=AsyncMock(side_effect=GiraApiConnectionError("offline"))
+        )
+        changes = _ConfigChange(runtime, "test-entry", client, "uid")
+        changes.request()
+        for attempt in range(1, 4):
+            _, start, retries = runtime.loop.call_later.call_args.args
+            start(retries)
+            await changes.task
+            self.assertEqual(client.get_ui_config_uid.await_count, attempt)
+        self.assertEqual(runtime.loop.call_later.call_count, 3)
+        runtime.config_entries.async_reload.assert_not_called()
+        # The next periodic request starts over instead of staying deferred.
+        for reply, reloads in ((None, 0), (GiraApiAuthError("expired"), 1)):
+            client.get_ui_config_uid.side_effect = [reply]
+            changes.request()
+            _, start, retries = runtime.loop.call_later.call_args.args
+            start(retries)
+            await changes.task
+            await asyncio.sleep(0)
+            self.assertEqual(runtime.config_entries.async_reload.await_count, reloads)
+        await changes.stop()
+
+    async def test_config_uid_baseline_uses_the_polled_endpoint(self) -> None:
+        """Differing UIDs in both replies must not cause a reload on every poll."""
+        client = Mock(
+            get_ui_config_uid=AsyncMock(return_value="endpoint"),
+            get_ui_config=AsyncMock(return_value={"uid": "document", "functions": []}),
+        )
+        self.assertEqual((await _fetch_ui_config(client))[1], "endpoint")
+        self.assertEqual(
+            [call[0] for call in client.method_calls],
+            ["get_ui_config_uid", "get_ui_config"],
+        )
+        client.get_ui_config_uid.side_effect = GiraApiRequestError(
+            "failed", status_code=500
+        )
+        self.assertEqual((await _fetch_ui_config(client))[1], "document")
+        client.get_ui_config_uid.side_effect = GiraApiAuthError("expired")
+        with self.assertRaises(GiraApiAuthError):
+            await _fetch_ui_config(client)

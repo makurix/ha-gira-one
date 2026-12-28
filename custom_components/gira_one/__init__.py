@@ -81,6 +81,21 @@ def _build_location_map(locations: list[dict[str, Any]]) -> dict[str, str]:
     return location_map
 
 
+async def _fetch_ui_config(
+    api_client: GiraApiClient,
+) -> tuple[dict[str, Any], str | None]:
+    """Fetch the configuration and the UID that later change checks compare against.
+
+    The UID comes first: a change in between then causes a reload, not a missed update.
+    """
+    try:
+        uid = await api_client.get_ui_config_uid()
+    except GiraApiRequestError:
+        uid = None
+    ui_config = await api_client.get_ui_config()
+    return ui_config, uid or ui_config.get("uid")
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Gira One from a config entry."""
     hass.data.setdefault(DOMAIN, {})
@@ -109,7 +124,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:
         await api_client.check_api_availability()
         _LOGGER.debug("Attempting to fetch UI config with stored token")
-        ui_config = await api_client.get_ui_config()
+        ui_config, config_uid = await _fetch_ui_config(api_client)
     except GiraApiAuthError:
         _LOGGER.info(
             "Stored token is invalid or expired, attempting to re-register client"
@@ -130,7 +145,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         api_client.set_credentials(token=new_token, client_id=client_id)
         try:
-            ui_config = await api_client.get_ui_config()
+            ui_config, config_uid = await _fetch_ui_config(api_client)
         except GiraApiClientError as retry_err:
             raise ConfigEntryNotReady(
                 f"Failed to fetch UI config after re-registration: {retry_err}"
@@ -154,7 +169,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hub_device_id = await _async_register_device(hass, entry, api_client)
 
     refresh = _StateRefresh(hass, entry.entry_id, api_client)
-    changes = _ConfigChange(hass, entry.entry_id, api_client, ui_config.get("uid"))
+    changes = _ConfigChange(hass, entry.entry_id, api_client, config_uid)
     hass.data[DOMAIN][entry.entry_id] = {
         "changes": changes,
         "refresh": refresh,
@@ -178,29 +193,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _async_cleanup_stale_devices(hass, entry, ui_config)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    if api_client.api_version == API_VERSION:
-
-        async def _refresh_states(_now: datetime) -> None:
-            # A startup callback can itself be lost. Confirm readiness before
-            # re-enabling value reads on the regular five-minute interval.
-            if refresh.waiting_for_startup:
-                try:
-                    await api_client.get_server_details()
-                except GiraApiClientError:
-                    return
-                if refresh.waiting_for_startup:
-                    refresh.startup()
-            else:
-                refresh.request()
-
+    async def _refresh_states(_now: datetime) -> None:
+        # The event announcing a configuration change can be lost on any version.
+        changes.request()
         # v3 may suppress callbacks after an event storm without notifying clients.
-        entry.async_on_unload(
-            async_track_time_interval(
-                hass,
-                _refresh_states,
-                timedelta(minutes=5),
-            )
+        if api_client.api_version != API_VERSION:
+            return
+        # A startup callback can itself be lost. Confirm readiness before
+        # re-enabling value reads on the regular five-minute interval.
+        if refresh.waiting_for_startup:
+            try:
+                await api_client.get_server_details()
+            except GiraApiClientError:
+                return
+            if refresh.waiting_for_startup:
+                refresh.startup()
+        else:
+            refresh.request()
+
+    entry.async_on_unload(
+        async_track_time_interval(
+            hass,
+            _refresh_states,
+            timedelta(minutes=5),
         )
+    )
 
     async def _async_stop(_event: Event) -> None:
         await _async_cleanup_resources(hass, entry)
@@ -260,20 +277,17 @@ class _ConfigChange:
     async def _check(self, retries: int) -> None:
         try:
             current = await self.client.get_ui_config_uid()
-        except GiraApiRequestError as err:
-            if err.status_code in (423, 429):
-                if retries < 2:
-                    self._schedule(10, retries + 1)
-                else:
-                    _LOGGER.warning(
-                        "Gira configuration check deferred after repeated HTTP %s",
-                        err.status_code,
-                    )
-                return
-        except GiraApiClientError:
-            pass
+        except GiraApiAuthError:
+            pass  # Reloading registers the client again with the stored credentials.
+        except GiraApiClientError as err:
+            # Without a readable UID there is no evidence of a change: keep running.
+            if retries < 2:
+                self._schedule(10, retries + 1)
+            else:
+                _LOGGER.warning("Gira configuration check deferred: %s", err)
+            return
         else:
-            if current and self.uid == current:
+            if not current or self.uid == current:
                 if self.check_again:
                     self._schedule(0, 0)
                 return
@@ -411,6 +425,10 @@ def _async_cleanup_stale_devices(
         if function.get("uid")
         and function.get("functionType") in GIRA_FUNCTION_TYPE_TO_HA_PLATFORM
     }
+    if not current_uids:
+        # More likely lost permissions than a deliberately emptied project.
+        _LOGGER.warning("Gira reported no supported functions; keeping known devices")
+        return
     hub_identifier = entry.unique_id or entry.data[CONF_HOST]
 
     for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
@@ -631,6 +649,7 @@ class GiraServiceCallbackView(BaseGiraCallbackView):
                 await entry_data["refresh"].restart()
             elif event_type == EVENT_TYPE_STARTUP:
                 entry_data["refresh"].startup()
+                entry_data["changes"].request()
             elif event_type in (
                 EVENT_TYPE_PROJECT_CONFIG_CHANGED,
                 EVENT_TYPE_UI_CONFIG_CHANGED,

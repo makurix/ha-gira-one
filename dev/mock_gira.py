@@ -41,6 +41,7 @@ class GiraSimulator:
         self.error_status: int | None = None
         self.error_code = "generic"
         self.reject_function_reads = False
+        self.point_errors: dict[str, tuple[int, str]] = {}
         self.app = web.Application()
         self.app.router.add_route("*", "/api/{version}", self.handle)
         self.app.router.add_route("*", "/api/{version}/{tail:.*}", self.handle)
@@ -132,6 +133,8 @@ class GiraSimulator:
                 return self.error(422, "unprocessable")
             if uid == "aaaa" and request.method == "GET":
                 uid = "aaab"
+            if uid in self.point_errors:
+                return self.error(*self.point_errors[uid])
             if uid not in self.values:
                 return self.error(401, "invalidAuth")
             if request.method == "PUT":
