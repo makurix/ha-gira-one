@@ -197,14 +197,10 @@ class GiraLight(GiraOneEntity, LightEntity):
         payloads = []
         has_brightness = ATTR_BRIGHTNESS in kwargs and self._has_dp(DP_BRIGHTNESS)
 
-        # Brightness also switches on; an extra ON can recall switch-on brightness.
-        if self._has_dp(DP_ON_OFF) and not has_brightness:
-            payloads.append({"uid": self._get_dp_uid(DP_ON_OFF), "value": 1})
-
         # Brightness
         if has_brightness:
             ha_brightness = kwargs[ATTR_BRIGHTNESS]
-            gira_brightness = round((ha_brightness / 255) * 100)
+            gira_brightness = max(1, round((ha_brightness / 255) * 100))
             payloads.append(
                 {"uid": self._get_dp_uid(DP_BRIGHTNESS), "value": gira_brightness}
             )
@@ -228,9 +224,17 @@ class GiraLight(GiraOneEntity, LightEntity):
                 for point, component in zip(self._color_points, color, strict=False)
             )
 
+        # Brightness also switches on; an extra ON can recall switch-on brightness.
+        if (
+            self._has_dp(DP_ON_OFF)
+            and not has_brightness
+            and (not self._attr_is_on or not payloads)
+        ):
+            payloads.insert(0, {"uid": self._get_dp_uid(DP_ON_OFF), "value": 1})
+
         if payloads:
             # Use the more efficient multi-value call if available
-            await self._api.set_multiple_values(payloads)
+            await self._send_values(payloads)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
@@ -316,8 +320,6 @@ class GiraHueLight(GiraLight):
         brightness = kwargs.get(ATTR_BRIGHTNESS)
         payloads = []
         requested: dict[str, Any] = {}
-        if not self._attr_is_on or not kwargs:
-            payloads.append({"uid": self._get_dp_uid(DP_ON_OFF), "value": 1})
         if brightness is not None and self._has_dp(DP_BRIGHTNESS):
             requested["_last_brightness"] = max(1, brightness)
             payloads.append(
@@ -347,11 +349,13 @@ class GiraHueLight(GiraLight):
                     "value": x << 32 | y << 16 | level << 8 | 3,
                 }
             )
-        if await self._api.set_multiple_values(payloads):
-            # Gira sends no event when the requested value is already stored.
-            for name, value in requested.items():
-                setattr(self, name, value)
-            self.async_write_ha_state()
+        if not self._attr_is_on or not payloads:
+            payloads.insert(0, {"uid": self._get_dp_uid(DP_ON_OFF), "value": 1})
+        await self._send_values(payloads)
+        # Gira sends no event when the requested value is already stored.
+        for name, value in requested.items():
+            setattr(self, name, value)
+        self.async_write_ha_state()
 
 
 def _white_point(kelvin: int) -> tuple[float, float]:
