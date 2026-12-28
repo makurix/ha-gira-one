@@ -1,6 +1,7 @@
 """Platform for Gira One Climate entities."""
 
 import logging
+import math
 from typing import Any
 
 from homeassistant.components.climate import (
@@ -133,27 +134,57 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
     def _update_supported_attributes(self) -> None:
         """Determine supported features and preset modes."""
         features = ClimateEntityFeature(0)
-        hvac_modes: list[HVACMode] = []
 
         if self._can_write_dp(DP_TARGET_TEMP):
             features |= ClimateEntityFeature.TARGET_TEMPERATURE
 
         if self._can_write_dp(DP_HVAC_ON_OFF):
             features |= ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
-            hvac_modes.append(HVACMode.OFF)
-
-        if self._has_dp(DP_HVAC_HEATING_ACTIVE):
-            hvac_modes.append(HVACMode.HEAT)
-        if self._has_dp(DP_HVAC_COOLING_ACTIVE):
-            hvac_modes.append(HVACMode.COOL)
-
-        self._attr_hvac_modes = sorted(set(hvac_modes))
 
         if self._can_write_dp(DP_HVAC_MODE):
             features |= ClimateEntityFeature.PRESET_MODE
             self._attr_preset_modes = sorted(set(GIRA_MODE_TO_HA_PRESET_MAP.values()))
 
         self._attr_supported_features = features
+
+        low = self._number_parameter("SetPointRangeMin")
+        high = self._number_parameter("SetPointRangeMax")
+        if low is not None and high is not None and low < high:
+            self._attr_min_temp = low
+            self._attr_max_temp = high
+        step = self._number_parameter("StepSize")
+        if step is not None and step > 0:
+            self._attr_target_temperature_step = step
+
+    def _number_parameter(self, key: str) -> float | None:
+        """Read a finite number from the GPA project parameters."""
+        for parameter in self._function_data.get("parameters") or []:
+            if parameter.get("key") == key:
+                try:
+                    number = float(parameter.get("value"))
+                except (TypeError, ValueError):
+                    return None
+                return number if math.isfinite(number) else None
+        return None
+
+    @property
+    def _active_hvac_mode(self) -> HVACMode | None:
+        """Return the mode Gira last reported, or the first one it supports."""
+        if self._last_active_hvac_mode:
+            return self._last_active_hvac_mode
+        if self._has_dp(DP_HVAC_HEATING_ACTIVE):
+            return HVACMode.HEAT
+        if self._has_dp(DP_HVAC_COOLING_ACTIVE):
+            return HVACMode.COOL
+        return None
+
+    @property
+    def hvac_modes(self) -> list[HVACMode]:
+        """Offer only modes HA can set; Gira itself changes between heat and cool."""
+        modes = [HVACMode.OFF] if self._can_write_dp(DP_HVAC_ON_OFF) else []
+        if active := self._active_hvac_mode:
+            modes.append(active)
+        return modes
 
     async def _fetch_initial_state(self) -> None:
         """Fetch the initial state of the climate device."""
@@ -223,12 +254,8 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
         # 3. Restore last known active HVAC mode
         if self._is_on_dp_value is False:
             self._attr_hvac_mode = HVACMode.OFF
-        elif self._last_active_hvac_mode:
-            self._attr_hvac_mode = self._last_active_hvac_mode
-        elif HVACMode.HEAT in self.hvac_modes:
-            self._attr_hvac_mode = HVACMode.HEAT
-        elif HVACMode.COOL in self.hvac_modes:
-            self._attr_hvac_mode = HVACMode.COOL
+        else:
+            self._attr_hvac_mode = self._active_hvac_mode
 
         if self._attr_hvac_mode != HVACMode.OFF and self._current_gira_mode is not None:
             self._attr_preset_mode = GIRA_MODE_TO_HA_PRESET_MAP.get(
