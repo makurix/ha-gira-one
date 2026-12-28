@@ -394,6 +394,11 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             ),
             patch("custom_components.gira_one._async_cleanup_stale_devices"),
             patch(
+                "custom_components.gira_one._async_assign_missing_areas",
+                # Restored devices exist only after the platforms were set up.
+                side_effect=lambda *_: forward.assert_awaited_once(),
+            ) as assign_areas,
+            patch(
                 "custom_components.gira_one.callback_url.get_url",
                 return_value="https://ha.example",
             ),
@@ -415,7 +420,9 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             ready = True
             self.assertTrue(await async_setup_entry(self.hass, entry))
             self.assertEqual(http.register_view.call_count, 2)
-            forward.assert_awaited_once()
+            assign_areas.assert_called_once_with(
+                self.hass, entry, {"aaaa": "Test room"}
+            )
             interval.assert_called_once()
 
     async def test_overlapping_failures_and_unload(self) -> None:
@@ -622,6 +629,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
                 new=AsyncMock(return_value="hub"),
             ),
             patch("custom_components.gira_one._async_cleanup_stale_devices"),
+            patch("custom_components.gira_one._async_assign_missing_areas"),
             patch(
                 "custom_components.gira_one._async_register_callbacks",
                 new=AsyncMock(return_value=True),

@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -120,7 +120,6 @@ class GiraTemperatureSensor(SensorEntity):
 
         self._attr_unique_id = f"{self._function_uid}_{uid_suffix}"
         self._attr_translation_key = translation_key
-        self._attr_suggested_area = suggested_area
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self._function_uid)},
             name=function_data.get("displayName"),
@@ -129,6 +128,7 @@ class GiraTemperatureSensor(SensorEntity):
             # 'via_device_id' replaces the deprecated identifier-based
             # 'via_device' (deprecated since HA 2026.8).
             via_device_id=hub_device_id,
+            suggested_area=suggested_area,
         )
 
     async def async_added_to_hass(self) -> None:
@@ -208,6 +208,24 @@ class GiraFloatStatus(GiraStateEntity, SensorEntity):
             and p["value"].strip()
         }
         return next(iter(units)) if len(units) == 1 else None
+
+    @property
+    def _is_humidity(self) -> bool:
+        """Gira marks humidity only as a percentage, so the name has to decide."""
+        name = self._display_name.casefold()
+        return self.native_unit_of_measurement == PERCENTAGE and (
+            "feucht" in name or "humid" in name
+        )
+
+    @property
+    def device_class(self) -> SensorDeviceClass | None:
+        """Classify humidity readings."""
+        return SensorDeviceClass.HUMIDITY if self._is_humidity else None
+
+    @property
+    def state_class(self) -> SensorStateClass | None:
+        """Keep long-term statistics for humidity readings."""
+        return SensorStateClass.MEASUREMENT if self._is_humidity else None
 
     def _update_state_from_dp_value(self, dp_uid_updated: str, value: Any) -> bool:
         """Keep finite numeric values including zero and negative readings."""

@@ -78,6 +78,7 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
                 new=AsyncMock(return_value="hub"),
             ),
             patch("custom_components.gira_one._async_cleanup_stale_devices"),
+            patch("custom_components.gira_one._async_assign_missing_areas"),
             patch(
                 "custom_components.gira_one._async_register_callbacks",
                 new=AsyncMock(return_value=False),

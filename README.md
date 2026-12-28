@@ -38,7 +38,7 @@ See the [firmware 4.0 support matrix](docs/FIRMWARE_4_CHANNELS.md) for the chann
 | **Cover** | Open, close, stop, set position, set tilt (slat) position — for roller shutters and venetian blinds |
 | **Climate** | Current temperature, target temperature, HVAC mode, preset modes (Comfort, Eco/Night, Away/Standby, Protection) |
 | **Scene** | Activate a numbered Gira scene |
-| **Sensor** | Current and target temperature per climate function, plus read-only NumericFloatStatus with a unit when supplied by the project |
+| **Sensor** | Current and target temperature per climate function, plus read-only NumericFloatStatus with a unit when supplied by the project. Percentages named "feucht…" or "humid…" are classified as humidity with long-term statistics |
 
 ### Supported Gira function types
 
@@ -60,7 +60,9 @@ on/off icons in Home Assistant. Scenes also recognize the crescent moon (3),
 star (4) and heart (76). These are entity defaults and HA icon customizations
 take precedence. Other IDs, including `-1`, and v2 entries without an icon
 use the platform defaults. Covers, lights and climate entities retain HA's
-state-aware presentation. Location names suggest HA areas. Gira trade and
+state-aware presentation. Location names suggest HA areas for new devices. Devices
+without an area receive theirs once after the update; areas chosen in HA stay
+unchanged. Gira trade and
 location icons are project metadata, while HA areas are user-managed and may
 be shared by multiple integrations.
 

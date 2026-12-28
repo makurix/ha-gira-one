@@ -14,7 +14,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 
@@ -48,6 +50,8 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+_AREAS_ASSIGNED = "areas_assigned"
+
 SERVICE_CALLBACK_PATH = f"/api/{DOMAIN}/service_callback"
 VALUE_CALLBACK_PATH = f"/api/{DOMAIN}/value_callback"
 
@@ -63,7 +67,7 @@ def _build_location_map(locations: list[dict[str, Any]]) -> dict[str, str]:
     """
     location_map: dict[str, str] = {}
     for location in locations:
-        name = location.get("displayName", "Unknown")
+        name = location.get("displayName")
 
         for func in location.get("functions", []):
             uid: str | None = None
@@ -72,7 +76,7 @@ def _build_location_map(locations: list[dict[str, Any]]) -> dict[str, str]:
             elif isinstance(func, dict):
                 uid = func.get("uid")
 
-            if uid:
+            if uid and name:
                 location_map[uid] = name
 
         if sub_locations := location.get("locations"):
@@ -192,6 +196,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Register callbacks before loading platforms, so a failed attempt can retry cleanly.
     _async_cleanup_stale_devices(hass, entry, ui_config)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # HA restores devices of a re-added entry only now, without a suggested area.
+    _async_assign_missing_areas(hass, entry, location_map)
 
     async def _refresh_states(_now: datetime) -> None:
         # The event announcing a configuration change can be lost on any version.
@@ -448,6 +454,38 @@ def _async_cleanup_stale_devices(
             device_registry.async_update_device(
                 device.id, remove_config_entry_id=entry.entry_id
             )
+
+
+@callback
+def _async_assign_missing_areas(
+    hass: HomeAssistant, entry: ConfigEntry, location_map: dict[str, str]
+) -> None:
+    """Give devices from earlier versions their Gira room, once per entry.
+
+    HA applies a suggested area only to new devices. Running once keeps an area
+    the user removes later from coming back.
+    """
+    if entry.data.get(_AREAS_ASSIGNED) or not location_map:
+        return
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
+        # The user may have chosen an area on the device or on one of its entities.
+        if device.area_id or any(
+            entity.area_id
+            for entity in er.async_entries_for_device(
+                entity_registry, device.id, include_disabled_entities=True
+            )
+        ):
+            continue
+        for domain, identifier in device.identifiers:
+            if domain == DOMAIN and (name := location_map.get(identifier)):
+                area = ar.async_get(hass).async_get_or_create(name)
+                device_registry.async_update_device(device.id, area_id=area.id)
+                break
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, _AREAS_ASSIGNED: True}
+    )
 
 
 async def _async_register_callbacks(
