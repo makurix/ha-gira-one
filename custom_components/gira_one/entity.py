@@ -43,7 +43,6 @@ class GiraOneEntity(Entity, ABC):
         self._config_entry_id = config_entry.entry_id
         self._api = api_client
         self._function_data = function_data
-        self._attr_suggested_area = suggested_area
 
         self._attr_unique_id = function_data["uid"]
         # Do NOT set _attr_name here. With _attr_has_entity_name = True and
@@ -61,6 +60,7 @@ class GiraOneEntity(Entity, ABC):
             # device (bridge). The identifier-based 'via_device' is deprecated
             # since HA 2026.8 because identifiers are only unique per config entry.
             via_device_id=hub_device_id,
+            suggested_area=suggested_area,
         )
 
         self._data_points: dict[str, dict[str, Any]] = {
