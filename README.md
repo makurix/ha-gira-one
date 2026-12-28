@@ -1,9 +1,9 @@
 # Gira One Integration for Home Assistant
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
-[![GitHub Release](https://img.shields.io/github/v/release/tbsv/ha-gira-one?display_name=tag&sort=semver)](https://github.com/tbsv/ha-gira-one/releases)
+[![GitHub Release](https://img.shields.io/github/v/release/makurix/ha-gira-one?display_name=tag&sort=semver)](https://github.com/makurix/ha-gira-one/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Validate](https://github.com/tbsv/ha-gira-one/actions/workflows/validate.yml/badge.svg)](https://github.com/tbsv/ha-gira-one/actions/workflows/validate.yml)
+[![Validate](https://github.com/makurix/ha-gira-one/actions/workflows/validate.yml/badge.svg)](https://github.com/makurix/ha-gira-one/actions/workflows/validate.yml)
 
 This integration connects Home Assistant to a **Gira One Server** via its local REST API. It is based on the [Gira IoT REST API v3 specification](https://partner.gira.de/data3/Gira_IoT_REST_API_v3_DE.pdf), with automatic fallback to [v2](https://partner.gira.de/data3/Gira_IoT_REST_API_v2_DE.pdf) when the v3 endpoint is unavailable (HTTP 404).
 It exposes lights, covers, and room thermostats as native Home Assistant entities and receives real-time status updates via callbacks (Local Push), so state changes made at the physical switch or in the Gira app are immediately reflected in Home Assistant.
@@ -99,7 +99,7 @@ and [GPA project interface, scene parameters](https://partner.gira.com/data3/GPA
 
 ### Via HACS (recommended)
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tbsv&repository=ha-gira-one&category=integration)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=makurix&repository=ha-gira-one&category=integration)
 
 1. Make sure [HACS](https://hacs.xyz/) is installed.
 2. Click the badge above (or in HACS → *Integrations*, click the three-dot menu → *Custom repositories* and add this repository URL with *Integration* as category).
@@ -164,6 +164,9 @@ The integration will detect the invalid token and start a reauth flow automatica
 ## Support & Contribution
 
 This is a community-developed integration and is **not officially supported by Gira**.
+
+This is a fork of [tbsv/ha-gira-one](https://github.com/tbsv/ha-gira-one) that builds on the API v3 work in
+[TheLuBu/ha-gira-one](https://github.com/TheLuBu/ha-gira-one).
 
 If you encounter bugs or have feature requests, please open an issue on GitHub. Pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
