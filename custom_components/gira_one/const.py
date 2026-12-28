@@ -40,6 +40,7 @@ DATA_LOCATION_MAP = "location_map"
 DATA_HUB_DEVICE_ID = "hub_device_id"
 
 # Supported Gira function types to HA platforms mapping
+FUNCTION_HUE_LIGHT = "de.gira.schema.functions.Hue.Light"
 GIRA_FUNCTION_TYPE_TO_HA_PLATFORM = {
     "de.gira.schema.functions.Audio": "media_player",
     "de.gira.schema.functions.Sonos.Audio": "media_player",
@@ -52,6 +53,7 @@ GIRA_FUNCTION_TYPE_TO_HA_PLATFORM = {
     "de.gira.schema.functions.KNX.Light": LIGHT,
     "de.gira.schema.functions.ColoredLight": LIGHT,
     "de.gira.schema.functions.TunableLight": LIGHT,
+    FUNCTION_HUE_LIGHT: LIGHT,
     "de.gira.schema.functions.Covering": COVER,
     "de.gira.schema.functions.SaunaHeating": CLIMATE,
     "de.gira.schema.functions.KNX.HeatingCooling": CLIMATE,
@@ -64,6 +66,8 @@ GIRA_FUNCTION_TYPE_TO_HA_PLATFORM = {
 DP_ON_OFF = "OnOff"
 DP_BRIGHTNESS = "Brightness"
 DP_COLOR_TEMPERATURE = "Color-Temperature"
+DP_HUE_COLOR_TEMPERATURE = "ColorTemperature"
+DP_HUE_XYY = "xyY"
 DP_RED = "Red"
 DP_GREEN = "Green"
 DP_BLUE = "Blue"

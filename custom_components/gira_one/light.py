@@ -1,6 +1,7 @@
 """Platform for Gira One Light entities."""
 
 import logging
+import math
 from typing import Any
 
 import homeassistant.util.color as color_util
@@ -10,6 +11,7 @@ from homeassistant.components.light import (
     ATTR_HS_COLOR,
     ATTR_RGB_COLOR,
     ATTR_RGBW_COLOR,
+    ATTR_XY_COLOR,
     ColorMode,
     LightEntity,
 )
@@ -27,9 +29,12 @@ from .const import (
     DP_BRIGHTNESS,
     DP_COLOR_TEMPERATURE,
     DP_GREEN,
+    DP_HUE_COLOR_TEMPERATURE,
+    DP_HUE_XYY,
     DP_ON_OFF,
     DP_RED,
     DP_WHITE,
+    FUNCTION_HUE_LIGHT,
     GIRA_FUNCTION_TYPE_TO_HA_PLATFORM,
     LIGHT,
 )
@@ -64,8 +69,13 @@ async def async_setup_entry(
             == LIGHT
         ):
             suggested_area = location_map.get(function_data.get("uid"))
+            light_class = (
+                GiraHueLight
+                if function_data["functionType"] == FUNCTION_HUE_LIGHT
+                else GiraLight
+            )
             entities.append(
-                GiraLight(
+                light_class(
                     config_entry,
                     api_client,
                     function_data,
@@ -226,3 +236,126 @@ class GiraLight(GiraOneEntity, LightEntity):
         """Turn the light off."""
         if self._has_dp(DP_ON_OFF):
             await self._send_command(DP_ON_OFF, 0)
+
+
+class GiraHueLight(GiraLight):
+    """A Philips Hue light, whose color is one packed xyY number.
+
+    Values read from a Gira One Server fit KNX DPT 242.600: 16 bits x, 16 bits y,
+    8 bits brightness and 8 bits flags. Color temperatures are taken as kelvin.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Offer the color modes the project grants write access to."""
+        super().__init__(*args, **kwargs)
+        self._last_brightness = 255
+        modes = {
+            mode
+            for mode, point in (
+                (ColorMode.COLOR_TEMP, DP_HUE_COLOR_TEMPERATURE),
+                (ColorMode.XY, DP_HUE_XYY),
+            )
+            if self._can_write_dp(point)
+        }
+        if modes:
+            self._attr_supported_color_modes = modes
+            self._attr_color_mode = (
+                ColorMode.COLOR_TEMP if ColorMode.COLOR_TEMP in modes else ColorMode.XY
+            )
+
+    def _update_state_from_dp_value(self, dp_uid_updated: str, value: Any) -> bool:
+        """Decode the Hue color points and leave the others to the base class."""
+        if dp_uid_updated == self._get_dp_uid(DP_HUE_COLOR_TEMPERATURE):
+            return self._update_color_temperature(value)
+        if dp_uid_updated == self._get_dp_uid(DP_HUE_XYY):
+            return self._update_xy(value)
+        changed = super()._update_state_from_dp_value(dp_uid_updated, value)
+        if self._attr_brightness:
+            self._last_brightness = self._attr_brightness
+        return changed
+
+    def _update_color_temperature(self, value: Any) -> bool:
+        try:
+            kelvin = round(float(value))
+        except (ValueError, TypeError, OverflowError):
+            return False
+        if kelvin <= 0 or kelvin == self._attr_color_temp_kelvin:
+            return False
+        self._attr_color_temp_kelvin = kelvin
+        # shortcut: Gira reports no active mode, so the point that changed last wins.
+        self._set_color_mode(ColorMode.COLOR_TEMP)
+        return True
+
+    def _update_xy(self, value: Any) -> bool:
+        try:
+            packed = int(value).to_bytes(6, "big")
+        except (ValueError, TypeError, OverflowError):
+            return False
+        # Bit 1 marks x and y as valid; a lamp without a color reports 0.
+        if not packed[5] & 2:
+            return False
+        xy = (
+            round(int.from_bytes(packed[:2], "big") / 65535, 4),
+            round(int.from_bytes(packed[2:4], "big") / 65535, 4),
+        )
+        if xy == self._attr_xy_color:
+            return False
+        self._attr_xy_color = xy
+        # Setting a color temperature may also move xy, which is not a color change.
+        kelvin = self._attr_color_temp_kelvin
+        if kelvin is None or math.dist(xy, _white_point(kelvin)) > 0.05:
+            self._set_color_mode(ColorMode.XY)
+        return True
+
+    def _set_color_mode(self, mode: ColorMode) -> None:
+        if mode in (self._attr_supported_color_modes or ()):
+            self._attr_color_mode = mode
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Send colors with their brightness, which is part of the xyY value."""
+        brightness = kwargs.get(ATTR_BRIGHTNESS)
+        payloads = []
+        requested: dict[str, Any] = {}
+        if not self._attr_is_on or not kwargs:
+            payloads.append({"uid": self._get_dp_uid(DP_ON_OFF), "value": 1})
+        if brightness is not None and self._has_dp(DP_BRIGHTNESS):
+            requested["_last_brightness"] = max(1, brightness)
+            payloads.append(
+                {
+                    "uid": self._get_dp_uid(DP_BRIGHTNESS),
+                    "value": max(1, round(brightness * 100 / 255)),
+                }
+            )
+        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+            kelvin = min(
+                max(kwargs[ATTR_COLOR_TEMP_KELVIN], self.min_color_temp_kelvin),
+                self.max_color_temp_kelvin,
+            )
+            requested["_attr_color_mode"] = ColorMode.COLOR_TEMP
+            requested["_attr_color_temp_kelvin"] = kelvin
+            payloads.append(
+                {"uid": self._get_dp_uid(DP_HUE_COLOR_TEMPERATURE), "value": kelvin}
+            )
+        elif ATTR_XY_COLOR in kwargs:
+            requested["_attr_color_mode"] = ColorMode.XY
+            requested["_attr_xy_color"] = kwargs[ATTR_XY_COLOR]
+            x, y = (round(part * 65535) for part in kwargs[ATTR_XY_COLOR])
+            level = self._last_brightness if brightness is None else max(1, brightness)
+            payloads.append(
+                {
+                    "uid": self._get_dp_uid(DP_HUE_XYY),
+                    "value": x << 32 | y << 16 | level << 8 | 3,
+                }
+            )
+        if await self._api.set_multiple_values(payloads):
+            # Gira sends no event when the requested value is already stored.
+            for name, value in requested.items():
+                setattr(self, name, value)
+            self.async_write_ha_state()
+
+
+def _white_point(kelvin: int) -> tuple[float, float]:
+    """Return the xy color HA uses for a color temperature."""
+    return color_util.color_RGB_to_xy(
+        *(round(part) for part in color_util.color_temperature_to_rgb(kelvin))
+    )
