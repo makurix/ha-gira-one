@@ -121,7 +121,8 @@ cannot restore intermediate events or disable the firmware's protection.
 
 HTTP 429 starts a five-second client cooldown. Failed commands are surfaced and
 are never replayed automatically. A hidden UID returning `invalidAuth` is kept
-separate from `invalidToken`, which triggers HA reauthentication.
+separate from `invalidToken`, which reloads the entry
+and triggers HA reauthentication only if registering again fails.
 
 Contract sources:
 

@@ -11,7 +11,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
-from . import SIGNAL_DATA_UPDATE
+from . import SIGNAL_AVAILABILITY, SIGNAL_DATA_UPDATE
 from .api import GiraApiClient, GiraApiClientError
 from .const import (
     DATA_API_CLIENT,
@@ -25,7 +25,30 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
-class GiraOneEntity(Entity, ABC):
+class GiraAvailability(Entity):
+    """Show an entity as unavailable while the Gira server does not respond."""
+
+    _api: GiraApiClient
+    _config_entry_id: str
+
+    @property
+    def available(self) -> bool:
+        """Return whether the server responds."""
+        return self._api.available
+
+    async def async_added_to_hass(self) -> None:
+        """Follow outages and recoveries."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                f"{SIGNAL_AVAILABILITY}_{self._config_entry_id}",
+                self.async_write_ha_state,
+            )
+        )
+
+
+class GiraOneEntity(GiraAvailability, ABC):
     """Base class for Gira One entities."""
 
     _attr_has_entity_name = True
@@ -113,6 +136,7 @@ class GiraOneEntity(Entity, ABC):
 
     async def async_added_to_hass(self) -> None:
         """Register for callbacks and fetch initial state."""
+        await super().async_added_to_hass()
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,

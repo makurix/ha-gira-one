@@ -169,7 +169,7 @@ async def smoke() -> None:
             raise RuntimeError("Reconfigure did not show the detected HTTPS address")
         async with session.post(
             f"{BASE_URL}/api/config/config_entries/flow/{form['flow_id']}",
-            json={"callback_url": BASE_URL + "/"},
+            json={"host": "gira:8443", "callback_url": BASE_URL + "/"},
         ) as response:
             response.raise_for_status()
             saved = await response.json()

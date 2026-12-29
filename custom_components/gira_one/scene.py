@@ -17,6 +17,7 @@ from .const import (
     DATA_UI_CONFIG,
     DOMAIN,
 )
+from .entity import GiraAvailability
 from .icons import SCENE_ICONS
 
 _RECALL_POINTS = {
@@ -78,6 +79,7 @@ async def async_setup_entry(
         for number, name in _scene_names(function).items():
             entities.append(
                 GiraScene(
+                    entry,
                     data[DATA_API_CLIENT],
                     function,
                     uid,
@@ -90,13 +92,14 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class GiraScene(Scene):
+class GiraScene(GiraAvailability, Scene):
     """Recall one configured scene without subscribing to write-only datapoints."""
 
     _attr_has_entity_name = True
 
     def __init__(
         self,
+        config_entry: ConfigEntry,
         client: GiraApiClient,
         function: dict,
         point_uid: str,
@@ -106,7 +109,8 @@ class GiraScene(Scene):
         area: str | None,
     ) -> None:
         """Bind the recall to its function device and fixed scene number."""
-        self._client = client
+        self._config_entry_id = config_entry.entry_id
+        self._api = client
         self._point_uid = point_uid
         self._number = number
         self._attr_name = name
@@ -126,7 +130,7 @@ class GiraScene(Scene):
     async def async_activate(self, **kwargs: Any) -> None:
         """Send exactly one recall and surface a rejected command to the caller."""
         try:
-            accepted = await self._client.set_value(self._point_uid, self._number)
+            accepted = await self._api.set_value(self._point_uid, self._number)
         except GiraApiClientError as err:
             raise HomeAssistantError(f"Gira scene recall failed: {err}") from err
         if not accepted:
