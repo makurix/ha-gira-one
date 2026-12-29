@@ -15,7 +15,6 @@ from homeassistant.components.climate.const import (
     PRESET_COMFORT,
     PRESET_ECO,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -23,10 +22,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .api import GiraApiClient
 from .const import (
     CLIMATE,
-    DATA_API_CLIENT,
-    DATA_HUB_DEVICE_ID,
-    DATA_LOCATION_MAP,
-    DATA_UI_CONFIG,
     DP_CURRENT_TEMP,
     DP_DOCUMENTED_CURRENT_TEMP,
     DP_HVAC_COOLING_ACTIVE,
@@ -43,6 +38,7 @@ from .const import (
     PRESET_PROTECTION,
 )
 from .entity import GiraOneEntity
+from .runtime import GiraConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,18 +53,15 @@ HA_PRESET_TO_GIRA_MODE_MAP = {v: k for k, v in GIRA_MODE_TO_HA_PRESET_MAP.items(
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: GiraConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Gira Climate entities from a config entry."""
-    api_client = hass.data[config_entry.domain][config_entry.entry_id][DATA_API_CLIENT]
-    ui_config = hass.data[config_entry.domain][config_entry.entry_id][DATA_UI_CONFIG]
-    location_map = hass.data[config_entry.domain][config_entry.entry_id].get(
-        DATA_LOCATION_MAP, {}
-    )
-    hub_device_id: str = hass.data[config_entry.domain][config_entry.entry_id][
-        DATA_HUB_DEVICE_ID
-    ]
+    data = config_entry.runtime_data
+    api_client = data.client
+    ui_config = data.ui_config
+    location_map = data.location_map
+    hub_device_id = data.hub_device_id
 
     entities = []
     for function_data in ui_config.get("functions", []):
@@ -103,7 +96,7 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
 
     def __init__(
         self,
-        config_entry: ConfigEntry,
+        config_entry: GiraConfigEntry,
         api_client: GiraApiClient,
         function_data: dict[str, Any],
         hub_device_id: str,

@@ -7,14 +7,11 @@ from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.gira_one.api import GiraApiConnectionError
 from custom_components.gira_one.const import (
-    DATA_API_CLIENT,
-    DATA_HUB_DEVICE_ID,
-    DATA_LOCATION_MAP,
-    DATA_UI_CONFIG,
     DOMAIN,
 )
 from custom_components.gira_one.scene import GiraScene, async_setup_entry
 from dev.mock_gira import GiraSimulator
+from tests import runtime
 
 
 class SceneTests(unittest.IsolatedAsyncioTestCase):
@@ -23,15 +20,14 @@ class SceneTests(unittest.IsolatedAsyncioTestCase):
     async def discover(self, function: dict) -> list[GiraScene]:
         """Return the entities Home Assistant would receive for this config."""
         self.api = AsyncMock()
-        entry = Mock(entry_id="entry")
-        data = {
-            DATA_API_CLIENT: self.api,
-            DATA_UI_CONFIG: {"functions": [function]},
-            DATA_HUB_DEVICE_ID: "hub",
-            DATA_LOCATION_MAP: {function["uid"]: "Kitchen"},
-        }
+        data = runtime(
+            client=self.api,
+            ui_config={"functions": [function]},
+            location_map={function["uid"]: "Kitchen"},
+        )
+        entry = Mock(entry_id="entry", runtime_data=data)
         add = Mock()
-        await async_setup_entry(Mock(data={DOMAIN: {"entry": data}}), entry, add)
+        await async_setup_entry(Mock(), entry, add)
         return add.call_args.args[0]
 
     async def test_v3_names_identity_recall_and_duplicate_numbers(self) -> None:

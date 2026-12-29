@@ -7,18 +7,9 @@ from homeassistant.components.media_player import MediaPlayerEntityFeature as Fe
 from homeassistant.components.media_player import MediaPlayerState
 from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.gira_one import (
-    _async_refresh_states,
-    binary_sensor,
-    media_player,
-    sensor,
-)
-from custom_components.gira_one.const import (
-    DATA_API_CLIENT,
-    DATA_HUB_DEVICE_ID,
-    DATA_UI_CONFIG,
-    DOMAIN,
-)
+from custom_components.gira_one import binary_sensor, media_player, sensor
+from custom_components.gira_one.runtime import async_refresh_states
+from tests import runtime
 
 
 def function(kind: str, channel: str, points: dict[str, str]) -> dict:
@@ -48,19 +39,13 @@ class StatusAudioTests(unittest.IsolatedAsyncioTestCase):
         self.client = Mock(
             set_value=AsyncMock(return_value=True), get_function_values=AsyncMock()
         )
-        self.hass = Mock(
-            data={
-                DOMAIN: {
-                    "entry": {
-                        DATA_API_CLIENT: self.client,
-                        DATA_UI_CONFIG: {"functions": [fn]},
-                        DATA_HUB_DEVICE_ID: "hub",
-                    }
-                }
-            }
+        self.hass = Mock()
+        entry = Mock(
+            entry_id="entry",
+            runtime_data=runtime(client=self.client, ui_config={"functions": [fn]}),
         )
         add = Mock()
-        await platform.async_setup_entry(self.hass, Mock(entry_id="entry"), add)
+        await platform.async_setup_entry(self.hass, entry, add)
         return add.call_args.args[0]
 
     async def test_status_discovery_callbacks_and_reconciliation(self) -> None:
@@ -101,7 +86,7 @@ class StatusAudioTests(unittest.IsolatedAsyncioTestCase):
             with (
                 patch.object(entity, "async_write_ha_state"),
                 patch(
-                    "custom_components.gira_one.async_dispatcher_send",
+                    "custom_components.gira_one.runtime.async_dispatcher_send",
                     side_effect=lambda _h, _signal, key, value, receive=entity._handle_value_update: (
                         receive(key, value)
                     ),
@@ -112,7 +97,12 @@ class StatusAudioTests(unittest.IsolatedAsyncioTestCase):
                 self.client.get_function_values.return_value = {
                     "values": [{"uid": uid, "value": updates[1]}]
                 }
-                await _async_refresh_states(self.hass, "entry", self.client)
+                await async_refresh_states(
+                    self.hass,
+                    "entry",
+                    self.client,
+                    [fn],
+                )
                 self.assertEqual(getattr(entity, state_attr), expected[2])
                 entity._handle_value_update(uid, updates[2])
                 self.assertIsNone(getattr(entity, state_attr))

@@ -1,30 +1,24 @@
 """GPA-configured momentary trigger actions."""
 
 from homeassistant.components.button import ButtonEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import GiraApiClient, GiraApiClientError
-from .const import (
-    DATA_API_CLIENT,
-    DATA_HUB_DEVICE_ID,
-    DATA_LOCATION_MAP,
-    DATA_UI_CONFIG,
-    DOMAIN,
-)
+from .const import DOMAIN
 from .entity import GiraAvailability
+from .runtime import GiraConfigEntry
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: GiraConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     """Expose unambiguous On/Off commands on writable trigger channels."""
-    data = hass.data[DOMAIN][entry.entry_id]
+    data = entry.runtime_data
     buttons = []
-    for fn in data[DATA_UI_CONFIG].get("functions", []):
+    for fn in data.ui_config.get("functions", []):
         if fn.get("functionType") != "de.gira.schema.functions.Trigger" or fn.get(
             "channelType"
         ) not in (
@@ -49,12 +43,12 @@ async def async_setup_entry(
             buttons.append(
                 GiraButton(
                     entry,
-                    data[DATA_API_CLIENT],
+                    data.client,
                     fn,
                     point,
                     int(commands[0] == "On"),
-                    data[DATA_HUB_DEVICE_ID],
-                    data[DATA_LOCATION_MAP].get(fn["uid"]),
+                    data.hub_device_id,
+                    data.location_map.get(fn["uid"]),
                 )
             )
     async_add_entities(buttons)
@@ -68,7 +62,7 @@ class GiraButton(GiraAvailability, ButtonEntity):
 
     def __init__(
         self,
-        config_entry: ConfigEntry,
+        config_entry: GiraConfigEntry,
         client: GiraApiClient,
         fn: dict,
         point: str,
@@ -77,7 +71,7 @@ class GiraButton(GiraAvailability, ButtonEntity):
         area: str | None,
     ) -> None:
         """Bind the button to its function and command."""
-        self._config_entry_id = config_entry.entry_id
+        self._config_entry = config_entry
         self._api = client
         self._point = point
         self._command = command

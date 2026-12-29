@@ -3,18 +3,18 @@
 from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .entity import GiraStateEntity
+from .runtime import GiraConfigEntry
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: GiraConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     """Set up readable BinaryStatus points."""
-    async_add_entities(GiraBinaryStatus.discover(hass, entry, "binary_sensor"))
+    async_add_entities(GiraBinaryStatus.discover(entry, "binary_sensor"))
 
 
 class GiraBinaryStatus(GiraStateEntity, BinarySensorEntity):

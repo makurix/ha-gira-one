@@ -14,6 +14,7 @@ from custom_components.gira_one.const import (
     LIGHT,
 )
 from custom_components.gira_one.light import GiraHueLight, GiraLight, async_setup_entry
+from tests import runtime
 
 BLUE = "43263498092547"  # 0x2759_116F_80_03
 WARM = "170825311780867"  # 0x9B5D_5E07_00_03, read together with 2000 K
@@ -63,16 +64,12 @@ class GiraHueLightTests(unittest.IsolatedAsyncioTestCase):
             "functionType": "de.gira.schema.functions.KNX.Light",
             "dataPoints": [],
         }
-        entry = Mock(domain="gira_one", entry_id="test-entry")
-        data = {
-            "api_client": self.api,
-            "ui_config": {"functions": [hue_function(), plain]},
-            "hub_device_id": "test-hub",
-        }
-        added = Mock()
-        await async_setup_entry(
-            Mock(data={"gira_one": {"test-entry": data}}), entry, added
+        data = runtime(
+            client=self.api, ui_config={"functions": [hue_function(), plain]}
         )
+        entry = Mock(domain="gira_one", entry_id="test-entry", runtime_data=data)
+        added = Mock()
+        await async_setup_entry(Mock(), entry, added)
         self.assertEqual(
             [type(entity) for entity in added.call_args.args[0]],
             [GiraHueLight, GiraLight],

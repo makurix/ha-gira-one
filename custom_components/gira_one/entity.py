@@ -4,23 +4,20 @@ import logging
 from abc import ABC, abstractmethod
 from typing import Any, Self
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
-from . import SIGNAL_AVAILABILITY, SIGNAL_DATA_UPDATE
 from .api import GiraApiClient, GiraApiClientError
 from .const import (
-    DATA_API_CLIENT,
-    DATA_HUB_DEVICE_ID,
-    DATA_LOCATION_MAP,
-    DATA_UI_CONFIG,
     DOMAIN,
     GIRA_FUNCTION_TYPE_TO_HA_PLATFORM,
+    SIGNAL_AVAILABILITY,
+    SIGNAL_DATA_UPDATE,
 )
+from .runtime import GiraConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -29,7 +26,7 @@ class GiraAvailability(Entity):
     """Show an entity as unavailable while the Gira server does not respond."""
 
     _api: GiraApiClient
-    _config_entry_id: str
+    _config_entry: GiraConfigEntry
 
     @property
     def available(self) -> bool:
@@ -42,14 +39,14 @@ class GiraAvailability(Entity):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                f"{SIGNAL_AVAILABILITY}_{self._config_entry_id}",
+                f"{SIGNAL_AVAILABILITY}_{self._config_entry.entry_id}",
                 self.async_write_ha_state,
             )
         )
 
     def _retry_read(self) -> None:
         """Have a failed initial read repeated with the next reconciliation."""
-        self.hass.data[DOMAIN][self._config_entry_id]["refresh"].retry()
+        self._config_entry.runtime_data.refresh.retry()
 
 
 class GiraOneEntity(GiraAvailability, ABC):
@@ -60,14 +57,14 @@ class GiraOneEntity(GiraAvailability, ABC):
 
     def __init__(
         self,
-        config_entry: ConfigEntry,
+        config_entry: GiraConfigEntry,
         api_client: GiraApiClient,
         function_data: dict[str, Any],
         hub_device_id: str,
         suggested_area: str | None = None,
     ) -> None:
         """Initialize the base Gira One entity."""
-        self._config_entry_id = config_entry.entry_id
+        self._config_entry = config_entry
         self._api = api_client
         self._function_data = function_data
 
@@ -144,7 +141,7 @@ class GiraOneEntity(GiraAvailability, ABC):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                f"{SIGNAL_DATA_UPDATE}_{self._config_entry_id}",
+                f"{SIGNAL_DATA_UPDATE}_{self._config_entry.entry_id}",
                 self._handle_value_update,
             )
         )
@@ -181,13 +178,11 @@ class GiraStateEntity(GiraOneEntity):
     """Shared discovery for function-level state entities."""
 
     @classmethod
-    def discover(
-        cls, hass: HomeAssistant, entry: ConfigEntry, platform: str
-    ) -> list[Self]:
+    def discover(cls, entry: GiraConfigEntry, platform: str) -> list[Self]:
         """Build entities only for supported functions and usable datapoints."""
-        data = hass.data[DOMAIN][entry.entry_id]
+        data = entry.runtime_data
         entities = []
-        for function in data[DATA_UI_CONFIG].get("functions", []):
+        for function in data.ui_config.get("functions", []):
             if (
                 GIRA_FUNCTION_TYPE_TO_HA_PLATFORM.get(function.get("functionType"))
                 != platform
@@ -195,10 +190,10 @@ class GiraStateEntity(GiraOneEntity):
                 continue
             entity = cls(
                 entry,
-                data[DATA_API_CLIENT],
+                data.client,
                 function,
-                data[DATA_HUB_DEVICE_ID],
-                data.get(DATA_LOCATION_MAP, {}).get(function["uid"]),
+                data.hub_device_id,
+                data.location_map.get(function["uid"]),
             )
             if entity.supported:
                 entities.append(entity)

@@ -2,17 +2,11 @@
 
 from collections import Counter
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .const import (
-    DATA_API_CLIENT,
-    DATA_HUB_DEVICE_ID,
-    DATA_UI_CONFIG,
-    DOMAIN,
-    GIRA_FUNCTION_TYPE_TO_HA_PLATFORM,
-)
+from .const import GIRA_FUNCTION_TYPE_TO_HA_PLATFORM
+from .runtime import GiraConfigEntry, GiraData
 
 # Include documented function types even when HA has no entity platform for them.
 _PUBLIC_TYPES = set(GIRA_FUNCTION_TYPE_TO_HA_PLATFORM) | {
@@ -47,14 +41,14 @@ _PUBLIC_TYPES = set(GIRA_FUNCTION_TYPE_TO_HA_PLATFORM) | {
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: GiraConfigEntry
 ) -> dict:
     """Summarize local runtime and registry data without exporting the project."""
-    data = hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
-    client = data.get(DATA_API_CLIENT)
-    hub_id = data.get(DATA_HUB_DEVICE_ID)
+    data: GiraData | None = getattr(entry, "runtime_data", None)
+    client = data.client if data else None
+    hub_id = data.hub_device_id if data else None
     hub = dr.async_get(hass).async_get(hub_id) if hub_id else None
-    functions = data.get(DATA_UI_CONFIG, {}).get("functions")
+    functions = data.ui_config.get("functions") if data else None
     counts = Counter()
     for function in functions or ():
         kind = function.get("functionType")

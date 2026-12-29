@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, Mock, patch
 from homeassistant.helpers.network import NoURLAvailableError
 
 import tests.test_baseline as baseline
-from custom_components.gira_one import _async_register_callbacks, _StateRefresh
 from custom_components.gira_one.api import (
     GiraApiAuthError,
     GiraApiClient,
@@ -14,10 +13,12 @@ from custom_components.gira_one.api import (
     GiraApiRequestError,
 )
 from custom_components.gira_one.callback_url import detect_callback_urls
-from custom_components.gira_one.const import DATA_UI_CONFIG, DOMAIN
+from custom_components.gira_one.callbacks import async_register_callbacks
 from custom_components.gira_one.cover import GiraCover
+from custom_components.gira_one.runtime import StateRefresh
 from custom_components.gira_one.sensor import GiraTemperatureSensor
 from dev.mock_gira import TOKEN
+from tests import runtime
 
 
 def cover(uid: str) -> dict:
@@ -152,17 +153,16 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
         """Observe the timer."""
         self.hass = Mock()
         self.client = Mock(available=True)
-        self.refresh = _StateRefresh(self.hass, "entry", self.client)
+        self.refresh = StateRefresh(self.hass, "entry", self.client, [])
         self.refresh.request = Mock()
         self.later = self.hass.loop.call_later
 
     async def test_failed_initial_reads_share_one_retry(self) -> None:
         """Every entity type asks for it, but only one pass follows."""
-        self.hass.data = {DOMAIN: {"entry": {"refresh": self.refresh}}}
         self.client.get_function_values = self.client.get_value = AsyncMock(
             side_effect=GiraApiRequestError("limited", status_code=429)
         )
-        entry = Mock(entry_id="entry")
+        entry = Mock(entry_id="entry", runtime_data=runtime(refresh=self.refresh))
         temperature = GiraTemperatureSensor(
             entry, self.client, cover("b"), "b-pos", "key", "suffix", "hub", None
         )
@@ -222,10 +222,10 @@ class CallbackAddressTests(unittest.IsolatedAsyncioTestCase):
         """Register with an internal and an external address available."""
         api = Mock(register_callbacks=AsyncMock(side_effect=replies))
         with patch(
-            "custom_components.gira_one.detect_callback_urls",
+            "custom_components.gira_one.callbacks.detect_callback_urls",
             return_value=["https://home", "https://away"],
         ):
-            result = await _async_register_callbacks(
+            result = await async_register_callbacks(
                 Mock(data={}), Mock(entry_id="entry", data={}), api
             )
         urls = [call.args[0] for call in api.register_callbacks.await_args_list]
@@ -277,8 +277,8 @@ class MissingEventTests(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self) -> None:
         """Observe the issue registry."""
-        self.refresh = _StateRefresh(Mock(), "entry", Mock())
-        patcher = patch("custom_components.gira_one.ir")
+        self.refresh = StateRefresh(Mock(), "entry", Mock(), [])
+        patcher = patch("custom_components.gira_one.runtime.ir")
         self.registry = patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -317,14 +317,12 @@ class MissingEventTests(unittest.IsolatedAsyncioTestCase):
         """Reconciliation passes on the points that should send events."""
         function = cover("a")
         function["dataPoints"][1]["canEvent"] = False
-        self.refresh.hass.data = {
-            DOMAIN: {"entry": {DATA_UI_CONFIG: {"functions": [function]}}}
-        }
+        self.refresh.functions = [function]
         self.refresh.client.get_function_values = AsyncMock(
             return_value={"values": [value("a-pos"), value("a-move")]}
         )
         self.refresh.pending = True
-        with patch("custom_components.gira_one.async_dispatcher_send") as send:
+        with patch("custom_components.gira_one.runtime.async_dispatcher_send") as send:
             await self.refresh._run()
         self.assertEqual(self.refresh.values, {"a-pos": "1"})
         self.assertEqual(send.call_count, 2)

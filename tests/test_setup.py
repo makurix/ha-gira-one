@@ -8,10 +8,11 @@ from unittest.mock import AsyncMock, Mock, patch
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from custom_components.gira_one import _async_register_callbacks, async_setup_entry
+from custom_components.gira_one import async_setup_entry
 from custom_components.gira_one.api import GiraApiClient
+from custom_components.gira_one.callbacks import async_register_callbacks
 from custom_components.gira_one.config_flow import GiraOneConfigFlowHandler
-from custom_components.gira_one.const import CONF_CALLBACK_URL, DOMAIN
+from custom_components.gira_one.const import CONF_CALLBACK_URL
 
 
 class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
@@ -43,7 +44,7 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
         """An explicit HTTPS LAN IP must reach Gira callback registration."""
         with patch.object(self.hass, "http", Mock(), create=True):
             self.assertTrue(
-                await _async_register_callbacks(self.hass, self.entry, self.api)
+                await async_register_callbacks(self.hass, self.entry, self.api)
             )
         self.api.register_callbacks.assert_awaited_once_with(
             "https://192.0.2.20:18124/api/gira_one/service_callback/test-entry",
@@ -55,7 +56,7 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
         self.hass.config.internal_url = "https://127.0.0.1:18124"
         with patch.object(self.hass, "http", Mock(), create=True):
             self.assertFalse(
-                await _async_register_callbacks(self.hass, self.entry, self.api)
+                await async_register_callbacks(self.hass, self.entry, self.api)
             )
         self.api.register_callbacks.assert_not_awaited()
 
@@ -65,7 +66,7 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
         self.api.register_callbacks.return_value = False
         with patch.object(self.hass, "http", Mock(), create=True):
             self.assertFalse(
-                await _async_register_callbacks(self.hass, self.entry, self.api)
+                await async_register_callbacks(self.hass, self.entry, self.api)
             )
 
     async def test_failed_callback_registration_does_not_set_up_platforms(self) -> None:
@@ -74,13 +75,13 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch("custom_components.gira_one.GiraApiClient", return_value=self.api),
             patch(
-                "custom_components.gira_one._async_register_device",
+                "custom_components.gira_one.async_register_device",
                 new=AsyncMock(return_value="hub"),
             ),
-            patch("custom_components.gira_one._async_cleanup_stale_devices"),
-            patch("custom_components.gira_one._async_assign_missing_areas"),
+            patch("custom_components.gira_one.async_cleanup_stale_devices"),
+            patch("custom_components.gira_one.async_assign_missing_areas"),
             patch(
-                "custom_components.gira_one._async_register_callbacks",
+                "custom_components.gira_one.async_register_callbacks",
                 new=AsyncMock(return_value=False),
             ),
             patch.object(self.hass, "config_entries", entries, create=True),
@@ -89,7 +90,7 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ConfigEntryNotReady):
                     await async_setup_entry(self.hass, self.entry)
         entries.async_forward_entry_setups.assert_not_awaited()
-        self.assertNotIn("test-entry", self.hass.data.get(DOMAIN, {}))
+        self.assertFalse(hasattr(self.entry, "runtime_data"))
 
     async def test_form_detects_url_and_requires_override_before_registration(
         self,
@@ -169,7 +170,7 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
         self.hass.config.internal_url = "https://elsewhere.example"
         with patch.object(self.hass, "http", Mock(), create=True):
             self.assertTrue(
-                await _async_register_callbacks(self.hass, self.entry, self.api)
+                await async_register_callbacks(self.hass, self.entry, self.api)
             )
         self.api.register_callbacks.assert_awaited_once_with(
             "https://ha.example:9443/api/gira_one/service_callback/test-entry",
