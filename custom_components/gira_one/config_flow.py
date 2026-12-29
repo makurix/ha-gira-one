@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any
 
 import voluptuous as vol
@@ -27,6 +28,7 @@ from homeassistant.helpers.selector import (
 from .api import (
     GiraApiAuthError,
     GiraApiClient,
+    GiraApiClientError,
     GiraApiConnectionError,
     GiraApiRequestError,
 )
@@ -71,6 +73,11 @@ def _callback_input(
     if not detected:
         errors[CONF_CALLBACK_URL] = "callback_url_required"
     return None
+
+
+def _host(raw: str) -> str:
+    """Accept an address copied from a browser."""
+    return raw.strip().split("://")[-1].split("/")[0]
 
 
 def _form_error(err: Exception) -> str:
@@ -182,7 +189,8 @@ class GiraOneConfigFlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             override = _callback_input(user_input, detected, errors)
         if user_input is not None and not errors:
-            host = user_input[CONF_HOST]
+            host = _host(user_input[CONF_HOST])
+            user_input = {**user_input, CONF_HOST: host}
             self._async_abort_entries_match({CONF_HOST: host})
             try:
                 validated = await _async_validate_input(self.hass, user_input)
@@ -196,6 +204,10 @@ class GiraOneConfigFlowHandler(ConfigFlow, domain=DOMAIN):
                     updates=None
                     if validated["unique_id"] == host
                     else {CONF_HOST: host}
+                )
+                # The same server under another spelling returns the same token.
+                self._async_abort_entries_match(
+                    {"access_token": validated["access_token"]}
                 )
                 return self.async_create_entry(
                     title=validated["title"],
@@ -232,7 +244,7 @@ class GiraOneConfigFlowHandler(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             override = _callback_input(user_input, detected, errors)
-            host = user_input[CONF_HOST]
+            host = _host(user_input[CONF_HOST])
             old_host = entry.data[CONF_HOST]
             token = entry.data["access_token"]
             if not errors and host != old_host:
@@ -245,9 +257,13 @@ class GiraOneConfigFlowHandler(ConfigFlow, domain=DOMAIN):
                 except Exception as err:
                     errors["base"] = _form_error(err)
                 else:
-                    token = validated["access_token"]
+                    old_token, token = token, validated["access_token"]
+                    self._async_abort_entries_match({"access_token": token})
                     if not _is_same_project(self.hass, entry, ui_config):
                         errors["base"] = "different_server"
+                        if token != old_token:
+                            with suppress(GiraApiClientError):
+                                await validated["api_client"].unregister_client()
             if not errors:
                 data = {**entry.data, CONF_HOST: host, "access_token": token}
                 if override:

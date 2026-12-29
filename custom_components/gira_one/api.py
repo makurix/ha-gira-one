@@ -65,6 +65,7 @@ class GiraApiClient:
         self._api_version = API_VERSION
         self._rate_limit_until = 0.0
         self._point_read_channels: set[str | None] = set()
+        self._rejected_reads: set[str] = set()
         self._event_count = 0
         self._events: dict[str, tuple[int, Any]] = {}
         self.last_success: datetime | None = None
@@ -153,15 +154,8 @@ class GiraApiClient:
                 error_info = {}
             error_code = error_info.get("code", "unknown_api_error")
             error_message = error_info.get("message", "Unknown API error")
-            level = (
-                logging.DEBUG
-                if status_code == 404
-                and path == f"/{API_VERSION}/"
-                and not requires_auth
-                else logging.ERROR
-            )
-            _LOGGER.log(
-                level,
+            # Callers report the error raised below, once and with its context.
+            _LOGGER.debug(
                 "API request %s %s failed with status %s: [%s] %s",
                 method,
                 log_url,
@@ -268,7 +262,7 @@ class GiraApiClient:
             _LOGGER.warning("Failed to unregister: token was already invalid.")
             self._token = None
         except GiraApiRequestError as e:
-            _LOGGER.exception("Failed to unregister client: %s", e)
+            _LOGGER.warning("Failed to unregister client: %s", e)
 
     async def get_server_details(self) -> dict[str, Any]:
         """Get the server details from info endpoint."""
@@ -324,7 +318,8 @@ class GiraApiClient:
         }
         channel = function.get("channelType")
         if len(points) > 1 and channel not in self._point_read_channels:
-            values = await self._get_available_values(function["uid"])
+            # Rejecting this is normal on some firmware and not worth a warning.
+            values = await self._get_available_values(function["uid"], logging.DEBUG)
             if points <= {value["uid"] for value in values}:
                 return {"values": [value for value in values if value["uid"] in points]}
             self._point_read_channels.add(channel)
@@ -338,7 +333,9 @@ class GiraApiClient:
         self._apply_events(values, started)
         return {"values": values}
 
-    async def _get_available_values(self, uid: str) -> list[dict[str, Any]]:
+    async def _get_available_values(
+        self, uid: str, level: int = logging.WARNING
+    ) -> list[dict[str, Any]]:
         """Read a UID; return nothing if only this UID cannot be served."""
         try:
             data = await self.get_value(uid)
@@ -346,6 +343,9 @@ class GiraApiClient:
             # A gateway error (above 500) means the whole REST service is down.
             if err.status_code in (423, 429) or err.status_code > 500:
                 raise
+            if uid not in self._rejected_reads:
+                self._rejected_reads.add(uid)
+                _LOGGER.log(level, "Gira does not serve UID %s: %s", uid, err)
             return []
         return data.get("values", [])
 
@@ -397,7 +397,7 @@ class GiraApiClient:
             )
             return status == 200
         except GiraApiClientError as e:
-            _LOGGER.exception("Failed to remove callbacks during unload: %s", e)
+            _LOGGER.warning("Failed to remove callbacks during unload: %s", e)
             return False
 
     @property

@@ -734,7 +734,6 @@ class BaseGiraCallbackView(HomeAssistantView):
     requires_auth = False
     url = "OVERRIDE_IN_SUBCLASS"
     name = "OVERRIDE_IN_SUBCLASS_WITH_API_PREFIX"
-    cors_allowed = True
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         """Initialize the callback view."""

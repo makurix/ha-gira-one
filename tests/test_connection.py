@@ -356,6 +356,7 @@ class HostFlowTests(unittest.IsolatedAsyncioTestCase):
             register_client=AsyncMock(return_value="new-token"),
             get_server_details=AsyncMock(return_value={"deviceName": "Gira"}),
             get_ui_config=AsyncMock(),
+            unregister_client=AsyncMock(),
         )
         patcher = patch(f"{FLOW}.GiraApiClient", return_value=self.api)
         self.client_class = patcher.start()
@@ -446,6 +447,11 @@ class HostFlowTests(unittest.IsolatedAsyncioTestCase):
                 self.api.get_ui_config.return_value = {"functions": functions}
                 result = await self.reconfigure("192.0.2.99")
                 self.assertEqual(result["errors"], {"base": "different_server"})
+                self.api.unregister_client.assert_awaited_once()
+                self.api.unregister_client.reset_mock()
+        self.api.register_client.return_value = "old-token"
+        await self.reconfigure("192.0.2.99")
+        self.api.unregister_client.assert_not_called()
         self.assertEqual(dict(self.entry.data), before)
         self.hass.config_entries.async_schedule_reload.assert_not_called()
 
@@ -489,6 +495,37 @@ class HostFlowTests(unittest.IsolatedAsyncioTestCase):
                 {"host": "192.0.2.10", "username": "user", "password": "secret"}
             )
         self.client_class.assert_not_called()
+
+    async def test_same_server_under_another_name_is_refused(self) -> None:
+        """Gira returns the known token, so both entries would share one client."""
+        self.api.register_client.return_value = "old-token"
+        with self.assertRaisesRegex(AbortFlow, "already_configured"):
+            await self.flow("user").async_step_user(
+                {"host": "gira.local", "username": "user", "password": "secret"}
+            )
+        other = self.add_entry("192.0.2.11")
+        self.hass.config_entries.async_update_entry(
+            other, data={**other.data, "access_token": "other-token"}
+        )
+        self.api.register_client.return_value = "other-token"
+        with self.assertRaisesRegex(AbortFlow, "already_configured"):
+            await self.reconfigure("gira.local")
+        self.api.unregister_client.assert_not_called()
+
+    async def test_address_copied_from_a_browser(self) -> None:
+        """Spaces, scheme and path do not belong to the host."""
+        result = await self.flow("user").async_step_user(
+            {
+                "host": " https://192.0.2.99/start ",
+                "username": "user",
+                "password": "secret",
+            }
+        )
+        self.assertEqual(result["data"]["host"], "192.0.2.99")
+        self.assertEqual(self.client_class.call_args.args[0], "192.0.2.99")
+        self.api.get_ui_config.return_value = {"functions": []}
+        await self.reconfigure("https://192.0.2.98/")
+        self.assertEqual(self.entry.data["host"], "192.0.2.98")
 
     async def test_reused_old_address_does_not_redirect_the_entry(self) -> None:
         """An address used as identity does not prove that it is the same server."""
