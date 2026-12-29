@@ -11,6 +11,9 @@
         },
         "description": "Detected HTTPS address: **{detected_url}**. A dash means no address was found.",
         "data_description": {
+          "host": "IP address or name of the Gira One Server in your home network.",
+          "username": "User account on the Gira One Server with access to the devices you want to control.",
+          "password": "Password of this user. Home Assistant stores it to sign in again when needed.",
           "callback_url": "Leave empty for automatic detection. To override, enter the Home Assistant HTTPS address reachable from the Gira server, including the port if needed. The callback paths are added automatically."
         }
       },
@@ -20,6 +23,10 @@
         "data": {
           "username": "Username",
           "password": "Password"
+        },
+        "data_description": {
+          "username": "User account on the Gira One Server with access to the devices you want to control.",
+          "password": "Password of this user. Home Assistant stores it to sign in again when needed."
         }
       },
       "reconfigure": {
