@@ -23,6 +23,9 @@ It exposes lights, covers, and room thermostats as native Home Assistant entitie
 - HTTP 429 starts a five-second request cooldown. Commands are not automatically replayed. An invalid-token response reloads the entry once, which registers the client again with the stored credentials. Reauthentication starts only if that fails. Access denied to an individual UID does neither.
 - When the server does not respond, a second check about ten seconds later decides whether all entities become unavailable. Home Assistant then checks about every 30 seconds and refreshes readable states when the server is back. On an idle installation the five-minute check notices the outage.
 - If the startup event after a server restart is lost, the five-minute interval confirms readiness on v3 and v2. v2 has no other regular state refresh.
+- Functions with several readable data points are read in one request. If the server does not answer a channel completely that way, its data points are read one by one.
+- An HTTPS address inside the home network takes precedence for callbacks. If Gira cannot reach it, the external address is tried.
+- If states keep changing without any callback, a notice appears under **Settings → System → Repairs**.
 - Callbacks that arrive while the entry is loading are answered with HTTP 503. Gira would unregister the client after a 404.
 
 See [Local development](docs/DEVELOPMENT.md) for the reproducible HA runtime, HTTPS simulator, tests and the hardware checks still required before release.

@@ -64,6 +64,7 @@ class GiraApiClient:
         self._connection_error_callback: Callable[[], None] | None = None
         self._api_version = API_VERSION
         self._rate_limit_until = 0.0
+        self._point_read_channels: set[str | None] = set()
         self.last_success: datetime | None = None
 
     async def _request(
@@ -93,6 +94,8 @@ class GiraApiClient:
                     msg = "Username or password missing for registration."
                     raise GiraApiAuthError(msg)
                 auth = aiohttp.BasicAuth(self._username, self._password)
+            elif self._token and not token_in_path and self._api_version == API_VERSION:
+                headers["Authorization"] = f"Bearer {self._token}"
             elif self._token and not token_in_path:
                 if params is None:
                     params = {}
@@ -294,23 +297,40 @@ class GiraApiClient:
         return uid if isinstance(uid, str) and uid else None
 
     async def get_function_values(self, function: dict[str, Any]) -> dict[str, Any]:
-        """Read individual readable DPs; some firmware rejects function-UID reads.
+        """Read all readable DPs, in one request where the server supports it.
 
-        A DP the server cannot serve is skipped. Errors affecting every request are raised.
+        Some firmware rejects function-UID reads. Channels it does not answer
+        completely are read point by point from then on. A DP the server cannot
+        serve is skipped. Errors affecting every request are raised.
         """
-        values = []
-        for datapoint in function.get("dataPoints", []):
-            if not datapoint.get("canRead"):
-                continue
-            try:
-                data = await self.get_value(datapoint["uid"])
-            except GiraApiRequestError as err:
-                # A gateway error (above 500) means the whole REST service is down.
-                if err.status_code in (423, 429) or err.status_code > 500:
-                    raise
-                continue
-            values.extend(data.get("values", []))
-        return {"values": values}
+        points = {
+            dp["uid"] for dp in function.get("dataPoints", []) if dp.get("canRead")
+        }
+        channel = function.get("channelType")
+        if len(points) > 1 and channel not in self._point_read_channels:
+            values = await self._get_available_values(function["uid"])
+            if points <= {value["uid"] for value in values}:
+                return {"values": [value for value in values if value["uid"] in points]}
+            self._point_read_channels.add(channel)
+        return {
+            "values": [
+                value
+                for datapoint in function.get("dataPoints", [])
+                if datapoint.get("canRead")
+                for value in await self._get_available_values(datapoint["uid"])
+            ]
+        }
+
+    async def _get_available_values(self, uid: str) -> list[dict[str, Any]]:
+        """Read a UID; return nothing if only this UID cannot be served."""
+        try:
+            data = await self.get_value(uid)
+        except GiraApiRequestError as err:
+            # A gateway error (above 500) means the whole REST service is down.
+            if err.status_code in (423, 429) or err.status_code > 500:
+                raise
+            return []
+        return data.get("values", [])
 
     async def set_value(self, uid: str, value: Any) -> bool:
         """Set a single value for a data point UID."""
