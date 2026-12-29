@@ -472,24 +472,6 @@ class HostFlowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["errors"], {"base": key})
         self.assertEqual(self.entry.data["host"], "192.0.2.10")
 
-    async def test_same_address_needs_no_server(self) -> None:
-        """Changing only the callback address works while Gira is offline."""
-        result = await self.reconfigure("192.0.2.10")
-        self.assertEqual(result["reason"], "reconfigure_successful")
-        self.client_class.assert_not_called()
-        self.assertEqual(self.entry.data["access_token"], "old-token")
-
-    async def test_address_of_another_entry_is_refused(self) -> None:
-        """Two entries would replace each other's callbacks on one server."""
-        self.add_entry("192.0.2.11")
-        with self.assertRaisesRegex(AbortFlow, "already_configured"):
-            await self.reconfigure("192.0.2.11")
-        with self.assertRaisesRegex(AbortFlow, "already_configured"):
-            await self.flow("user").async_step_user(
-                {"host": "192.0.2.10", "username": "user", "password": "secret"}
-            )
-        self.client_class.assert_not_called()
-
     async def reauth(self, user_input: dict | None = None) -> dict:
         """Open the login dialog of the entry and submit it if input is given."""
         flow = self.flow("reauth")
@@ -544,6 +526,24 @@ class HostFlowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["errors"], {"base": key})
         self.assertEqual(dict(self.entry.data), before)
         self.hass.config_entries.async_schedule_reload.assert_not_called()
+
+    async def test_same_address_needs_no_server(self) -> None:
+        """Changing only the callback address works while Gira is offline."""
+        result = await self.reconfigure("192.0.2.10")
+        self.assertEqual(result["reason"], "reconfigure_successful")
+        self.client_class.assert_not_called()
+        self.assertEqual(self.entry.data["access_token"], "old-token")
+
+    async def test_address_of_another_entry_is_refused(self) -> None:
+        """Two entries would replace each other's callbacks on one server."""
+        self.add_entry("192.0.2.11")
+        with self.assertRaisesRegex(AbortFlow, "already_configured"):
+            await self.reconfigure("192.0.2.11")
+        with self.assertRaisesRegex(AbortFlow, "already_configured"):
+            await self.flow("user").async_step_user(
+                {"host": "192.0.2.10", "username": "user", "password": "secret"}
+            )
+        self.client_class.assert_not_called()
 
     async def test_reused_old_address_does_not_redirect_the_entry(self) -> None:
         """An address used as identity does not prove that it is the same server."""
