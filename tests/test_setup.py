@@ -153,8 +153,6 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
                 new=AsyncMock(return_value=validated),
             ),
             patch.object(flow, "async_set_unique_id", new_callable=AsyncMock),
-            patch.object(flow, "_abort_if_unique_id_configured"),
-            patch.object(flow, "_async_abort_entries_match"),
             patch.object(flow, "async_create_entry") as create,
         ):
             await flow.async_step_user(creds)

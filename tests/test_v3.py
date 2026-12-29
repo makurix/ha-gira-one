@@ -797,7 +797,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         self.addAsyncCleanup(runner.cleanup)
         await web.TCPSite(runner, "127.0.0.1", 0).start()
         host, port = runner.addresses[0]
-        self.client.set_credentials(TOKEN, "urn:homeassistant:test")
+        self.client.set_token(TOKEN)
         self.client._base_url = f"http://{host}:{port}/api"
         with self.assertRaises(GiraApiConnectionError):
             await self.client.get_server_details()

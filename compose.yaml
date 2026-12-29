@@ -18,7 +18,7 @@ services:
   tests:
     build: .
     volumes:
-      - ${GIRA_COMPONENTS_DIR:-./custom_components}:/workspace/custom_components:ro
+      - ./custom_components:/workspace/custom_components:ro
       - ./tests:/workspace/tests:ro
       - ./dev:/workspace/dev:ro
       - ./.ruff.toml:/workspace/.ruff.toml:ro
@@ -46,7 +46,7 @@ services:
     tmpfs:
       - /config:uid=1000,gid=1000
     volumes:
-      - ${GIRA_COMPONENTS_DIR:-./custom_components}:/config/custom_components:ro
+      - ./custom_components:/config/custom_components:ro
       - ./dev:/workspace/dev:ro
     depends_on:
       gira:

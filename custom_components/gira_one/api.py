@@ -48,7 +48,6 @@ class GiraApiClient:
         username: str | None,
         password: str | None,
         hass: HomeAssistant,
-        auth_error_callback: Callable[[], None] | None = None,
     ) -> None:
         """Initialize the API client."""
         self._host = host
@@ -59,8 +58,7 @@ class GiraApiClient:
         )  # Gira IoT API uses self-signed certs
         self._base_url = f"https://{self._host}/api"
         self._token: str | None = None
-        self._client_id: str | None = None
-        self._auth_error_callback = auth_error_callback
+        self._auth_error_callback: Callable[[], None] | None = None
         self._connection_error_callback: Callable[[], None] | None = None
         self._api_version = API_VERSION
         self._rate_limit_until = 0.0
@@ -202,11 +200,6 @@ class GiraApiClient:
         if self._connection_error_callback:
             self._connection_error_callback()
 
-    def disable_auth_error_callback(self) -> None:
-        """Disable the auth error callback to prevent reload loops during cleanup."""
-        _LOGGER.debug("Disabling auth error callback.")
-        self._auth_error_callback = None
-
     async def check_api_availability(self) -> dict[str, Any]:
         """Prefer v3; fall back only when that version is not supported."""
         for version in (API_VERSION, API_FALLBACK_VERSION):
@@ -227,9 +220,8 @@ class GiraApiClient:
 
     async def register_client(self, client_id: str) -> str:
         """Register a client or refresh its token using username/password."""
-        self._client_id = client_id
-        payload = {"client": self._client_id}
-        _LOGGER.info("Registering/refreshing client with ID: %s", self._client_id)
+        payload = {"client": client_id}
+        _LOGGER.info("Registering/refreshing client with ID: %s", client_id)
         status, data = await self._request(
             "POST",
             f"/{self._api_version}/clients",
@@ -271,7 +263,7 @@ class GiraApiClient:
 
     async def get_ui_config(self) -> dict[str, Any]:
         """Get the UI configuration."""
-        params = {"expand": "dataPointFlags,locations,trades,parameters"}
+        params = {"expand": "dataPointFlags,locations,parameters"}
         status, data = await self._request(
             "GET", f"/{self._api_version}/uiconfig", params=params
         )
@@ -410,12 +402,6 @@ class GiraApiClient:
         """Return the current access token."""
         return self._token
 
-    @property
-    def client_id(self) -> str | None:
-        """Return the current client ID."""
-        return self._client_id
-
-    def set_credentials(self, token: str, client_id: str) -> None:
-        """Set the token and client_id for an existing client."""
+    def set_token(self, token: str) -> None:
+        """Set the token of an already registered client."""
         self._token = token
-        self._client_id = client_id

@@ -11,7 +11,7 @@ All types start with `de.gira.schema.functions.`.
 | `Switch` | Switch |
 | `KNX.Light`, `ColoredLight`, `TunableLight`, `Hue.Light` | Light |
 | `Covering` | Cover |
-| `KNX.HeatingCooling`, `KNX.FanCoil`, `SaunaHeating` | Climate, plus temperature sensors |
+| `KNX.HeatingCooling` | Climate, plus temperature sensors |
 | `Scene`, `FunctionScene` | Scene |
 | `Trigger` | Button |
 | `NumericFloatStatus` | Sensor |

@@ -18,13 +18,17 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         marker = "private-marker"
         kind = "de.gira.schema.functions.Switch"
         camera = "de.gira.schema.functions.Camera2"
+        unknown = "de.gira.schema.functions.New_Type-2"
         last = datetime(2026, 11, 17, tzinfo=UTC)
         data = runtime(
             ui_config={
                 "functions": [
                     {"functionType": kind, "parameters": [marker], "uid": marker},
                     {"functionType": camera},
+                    {"functionType": unknown},
                     {"functionType": marker},
+                    {"functionType": f"{unknown} {marker}"},
+                    {"functionType": [marker]},
                 ],
                 "locations": [marker],
             },
@@ -42,7 +46,9 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
             registry.return_value.async_get.return_value = hub
             report = await async_get_config_entry_diagnostics(hass, entry)
         self.assertNotIn(marker, json.dumps(report))
-        self.assertEqual(report["function_counts"], {kind: 1, camera: 1, "other": 1})
+        self.assertEqual(
+            report["function_counts"], {kind: 1, camera: 1, unknown: 1, "other": 3}
+        )
         self.assertEqual(report["firmware_version"], "4.0")
         self.assertEqual(report["last_successful_request"], last.isoformat())
         self.assertEqual(report["server_model"], "Gira One Server")

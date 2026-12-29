@@ -26,7 +26,7 @@
 
 ## Requirements
 
-- A **Gira One Server** on your home network. The Gira X1 and HomeServer have not been tested.
+- A **Gira One Server** on your home network. The Gira X1 and HomeServer have not been tested. One Gira server per Home Assistant is supported.
 - A **user account** on that server with access to the devices you want to control.
 - **Home Assistant 2026.11** or newer.
 - **Home Assistant reachable over HTTPS** from the Gira One Server.
@@ -78,7 +78,7 @@ If you use `tbsv/ha-gira-one` or `TheLuBu/ha-gira-one` and want to try this vers
 | Lights and dimmers | Light | Turn on and off, brightness, tunable white, RGB and RGBW color |
 | Philips Hue lamps | Light | Turn on and off, brightness, color, color temperature |
 | Roller shutters and venetian blinds | Cover | Open, close, stop, position, slat angle |
-| Heating and cooling, fan coil units, sauna | Climate | Target temperature and presets (comfort, night, standby, protection), on and off where supported |
+| Heating and cooling | Climate | Target temperature and presets (comfort, night, standby, protection), on and off where supported |
 | Room temperatures | Sensor | Current and target temperature, with long-term statistics |
 | Scenes | Scene | Activate |
 | Trigger functions | Button | Run the configured action |
@@ -97,7 +97,7 @@ The [technical background](docs/HOW_IT_WORKS.md) lists all function types and ex
 
 - **Tested in a real home** on 29 December 2026 with a Gira One Server: dimmers, Hue lamps, shutters and blinds, heating, scenes, humidity, a Home Assistant restart and a server outage.
 - **Reorganized since then.** The code was restructured after that test. The current version passes the automated tests but has not been rechecked on real devices.
-- **Not part of that test:** plain switches, tunable white and RGB lights, fan coil units, sauna, trigger buttons, binary status values and audio.
+- **Not part of that test:** plain switches, tunable white and RGB lights, trigger buttons, binary status values and audio.
 - **Tested on every change.** Automated tests run against a simulated Gira server with API v2 and v3, including a complete setup in Home Assistant.
 
 ## Built on the work of others
@@ -141,7 +141,7 @@ The Gira One Server does not respond. Check its power, network and address. The 
 <details>
 <summary><b>The Gira One Server has a new address</b></summary>
 
-Open the menu of the Gira One entry, select **Reconfigure** and enter the new address. Devices, entities and automations are kept. Home Assistant first checks that most known devices exist at the new address and otherwise changes nothing. Add a different server as a new entry instead.
+Open the menu of the Gira One entry, select **Reconfigure** and enter the new address. Devices, entities and automations are kept. Home Assistant first checks that most known devices exist at the new address and otherwise changes nothing.
 
 </details>
 

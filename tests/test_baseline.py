@@ -139,7 +139,7 @@ class GiraBaselineTests(unittest.IsolatedAsyncioTestCase):
 
     async def callback_url(self) -> str:
         """Expose the integration's actual callback view on a temporary port."""
-        self.client.set_credentials(TOKEN, "urn:homeassistant:test")
+        self.client.set_token(TOKEN)
         app = web.Application()
         view = GiraValueCallbackView(self.hass, "test-entry")
         app.router.add_post(

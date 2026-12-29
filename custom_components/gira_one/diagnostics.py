@@ -1,43 +1,15 @@
 """Local, allow-listed config-entry diagnostics."""
 
+import re
 from collections import Counter
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .const import GIRA_FUNCTION_TYPE_TO_HA_PLATFORM
 from .runtime import GiraConfigEntry, GiraData
 
-# Include documented function types even when HA has no entity platform for them.
-_PUBLIC_TYPES = set(GIRA_FUNCTION_TYPE_TO_HA_PLATFORM) | {
-    f"de.gira.schema.functions.{name}"
-    for name in (
-        "Camera",
-        "Camera2",
-        "DecimalValue",
-        "GiraOne.WeatherStationVisu",
-        "Hue.Light",
-        "KNX.HeatingCoolingRelative",
-        "KNX.WeatherInformation",
-        "Link",
-        "LinkOverlay",
-        "NumericSignedStatus",
-        "NumericUnsignedStatus",
-        "Onvif.Camera",
-        "PercentValue",
-        "PressAndHold",
-        "RA.RemoteAccess",
-        "Signed8BitValue",
-        "SignedValue",
-        "TemperatureValue",
-        "TextStatus",
-        "ThresholdSetting",
-        "Unsigned8BitValue",
-        "UnsignedValue",
-        "iot.Trigger",
-        "multi.Status",
-    )
-}
+# The server supplies these names, so anything unlike a schema name stays private.
+_FUNCTION_TYPE = re.compile(r"de\.gira\.schema\.functions\.[A-Za-z0-9._-]+")
 
 
 async def async_get_config_entry_diagnostics(
@@ -52,7 +24,8 @@ async def async_get_config_entry_diagnostics(
     counts = Counter()
     for function in functions or ():
         kind = function.get("functionType")
-        counts[kind if kind in _PUBLIC_TYPES else "other"] += 1
+        public = isinstance(kind, str) and _FUNCTION_TYPE.fullmatch(kind)
+        counts[kind if public else "other"] += 1
     return {
         "api_version": client.api_version if client else None,
         "last_successful_request": client.last_success.isoformat()

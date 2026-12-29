@@ -67,7 +67,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GiraConfigEntry) -> bool
     access_token = entry.data["access_token"]
 
     api_client = GiraApiClient(host, username, password, hass)
-    api_client.set_credentials(token=access_token, client_id=client_id)
+    api_client.set_token(access_token)
 
     try:
         await api_client.check_api_availability()
@@ -91,7 +91,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: GiraConfigEntry) -> bool
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, "access_token": new_token}
         )
-        api_client.set_credentials(token=new_token, client_id=client_id)
         try:
             ui_config, config_uid = await _fetch_ui_config(api_client)
         except GiraApiClientError as retry_err:
@@ -205,7 +204,7 @@ async def _async_cleanup_resources(entry: GiraConfigEntry) -> None:
     data.monitor.stop()
 
     # Prevent re-auth loop during cleanup
-    data.client.disable_auth_error_callback()
+    data.client.set_auth_error_callback(None)
 
     _LOGGER.info("Cleaning up Gira One resources for %s", entry.title)
     try:
@@ -219,14 +218,13 @@ async def async_remove_entry(hass: HomeAssistant, entry: GiraConfigEntry) -> Non
     host = entry.data[CONF_HOST]
     username = entry.data[CONF_USERNAME]
     password = entry.data[CONF_PASSWORD]
-    client_id = entry.data.get("client_id")
     access_token = entry.data.get("access_token")
 
-    if not access_token or not client_id:
+    if not access_token:
         return
 
     api_client = GiraApiClient(host, username, password, hass)
-    api_client.set_credentials(token=access_token, client_id=client_id)
+    api_client.set_token(access_token)
     try:
         await api_client.check_api_availability()
         await api_client.unregister_client()
