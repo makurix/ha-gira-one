@@ -127,20 +127,6 @@ class GiraLight(GiraOneEntity, LightEntity):
         self._attr_color_mode = mode
         self._attr_supported_color_modes = {mode}
 
-    async def _fetch_initial_state(self) -> None:
-        """Fetch the initial state of the light."""
-        try:
-            data = await self._api.get_function_values(self._function_data)
-            if data and "values" in data:
-                for dp_value_info in data["values"]:
-                    self._update_state_from_dp_value(
-                        dp_value_info["uid"], dp_value_info["value"]
-                    )
-        except Exception as e:
-            _LOGGER.exception(
-                "Error fetching initial state for light %s: %s", self._display_name, e
-            )
-
     def _update_state_from_dp_value(self, dp_uid_updated: str, value: Any) -> bool:
         """Update internal state. Returns True if state changed."""
         changed = False

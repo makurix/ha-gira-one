@@ -336,6 +336,7 @@ class _StateRefresh:
         self.entry_id = entry_id
         self.client = client
         self.task: asyncio.Task | None = None
+        self.timer: asyncio.TimerHandle | None = None
         self.pending = False
         self.waiting_for_startup = False
         self.stopped = False
@@ -351,6 +352,18 @@ class _StateRefresh:
         self.pending = True
         if self.task is None or self.task.done():
             self.task = self.hass.async_create_task(self._run())
+
+    @callback
+    def retry(self) -> None:
+        """Read again soon after a failed initial read, past the rate limit pause."""
+        if not self.stopped and self.timer is None:
+            self.timer = self.hass.loop.call_later(10, self._retry)
+
+    def _retry(self) -> None:
+        self.timer = None
+        # During an outage, the monitor reconciles when the server returns.
+        if self.client.available:
+            self.request()
 
     async def restart(self) -> None:
         """Suspend reads while Gira is restarting."""
@@ -403,6 +416,8 @@ class _StateRefresh:
     async def stop(self) -> None:
         """Reject further requests and finish cancellation before cleanup."""
         self.stopped = True
+        if self.timer:
+            self.timer.cancel()
         self._clear_issue()
         if self.task and not self.task.done():
             self.task.cancel()
@@ -567,9 +582,7 @@ def _async_cleanup_stale_devices(
                 "Removing stale Gira device %s (no longer in project config)",
                 device.name,
             )
-            device_registry.async_update_device(
-                device.id, remove_config_entry_id=entry.entry_id
-            )
+            device_registry.async_remove_device(device.id)
 
 
 @callback
@@ -832,8 +845,9 @@ class GiraValueCallbackView(BaseGiraCallbackView):
         for event_data in events:
             uid = event_data.get("uid")
             value = event_data.get("value")
-            if uid is not None:
+            if isinstance(uid, str):
                 _LOGGER.debug("Dispatching value update for UID %s", uid)
+                api_client.record_event(uid, value)
                 async_dispatcher_send(
                     self.hass, f"{SIGNAL_DATA_UPDATE}_{self.entry_id}", uid, value
                 )

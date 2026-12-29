@@ -93,22 +93,6 @@ class GiraSwitch(GiraOneEntity, SwitchEntity):
             return None
         return self._icons[1 if self.is_on else 0]
 
-    async def _fetch_initial_state(self) -> None:
-        """Fetch the initial state of the switch."""
-        try:
-            data = await self._api.get_function_values(self._function_data)
-            if data and "values" in data:
-                for dp_value_info in data["values"]:
-                    self._update_state_from_dp_value(
-                        dp_value_info["uid"], dp_value_info["value"]
-                    )
-        except Exception as e:
-            _LOGGER.exception(
-                "Error fetching initial state for switch %s: %s",
-                self._display_name,
-                e,
-            )
-
     def _update_state_from_dp_value(self, dp_uid_updated: str, value: Any) -> bool:
         """Update internal state. Returns True if state changed."""
         for dp_name, dp_info in self._data_points.items():

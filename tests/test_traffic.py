@@ -15,6 +15,8 @@ from custom_components.gira_one.api import (
 )
 from custom_components.gira_one.callback_url import detect_callback_urls
 from custom_components.gira_one.const import DATA_UI_CONFIG, DOMAIN
+from custom_components.gira_one.cover import GiraCover
+from custom_components.gira_one.sensor import GiraTemperatureSensor
 from dev.mock_gira import TOKEN
 
 
@@ -93,6 +95,92 @@ class FunctionReadTests(unittest.IsolatedAsyncioTestCase):
                     await self.client.get_function_values(cover("a"))
                 self.client.get_value.assert_awaited_once()
         self.assertFalse(self.client._point_read_channels)
+
+
+class StaleReadTests(unittest.IsolatedAsyncioTestCase):
+    """A read on its way must not undo an event that arrives in the meantime."""
+
+    def setUp(self) -> None:
+        """Replace only the HTTP request."""
+        with patch("custom_components.gira_one.api.async_get_clientsession"):
+            self.client = GiraApiClient("gira", "user", "password", Mock())
+
+    async def read(self, during: dict[str, str], function: dict) -> dict[str, str]:
+        """Read a function while the given requests see an event for a-pos."""
+
+        async def request(_method: str, path: str) -> tuple[int, dict]:
+            uid = path.rsplit("/", 1)[1]
+            if uid in during:
+                self.client.record_event("a-pos", during[uid])
+            points = [uid] if "-" in uid else ["a-pos", "a-move"]
+            return 200, {"values": [value(point, "0") for point in points]}
+
+        with patch.object(self.client, "_request", request):
+            data = await self.client.get_function_values(function)
+        return {item["uid"]: item["value"] for item in data["values"]}
+
+    async def test_event_during_a_read_wins(self) -> None:
+        """Both for one request and while reading the next point of a function."""
+        self.assertEqual(
+            await self.read({"a": "1"}, cover("a")), {"a-pos": "1", "a-move": "0"}
+        )
+        self.client._point_read_channels.add(cover("a")["channelType"])
+        self.assertEqual(
+            await self.read({"a-move": "1"}, cover("a")),
+            {"a-pos": "1", "a-move": "0"},
+        )
+
+    async def test_earlier_events_do_not_hide_new_values(self) -> None:
+        """Reconciliation still corrects a value whose event was lost."""
+        self.client.record_event("a-pos", "1")
+        self.assertEqual((await self.read({}, cover("a")))["a-pos"], "0")
+
+
+class RetryTests(unittest.IsolatedAsyncioTestCase):
+    """Failed initial reads are repeated without waiting for the next interval."""
+
+    def setUp(self) -> None:
+        """Observe the timer."""
+        self.hass = Mock()
+        self.client = Mock(available=True)
+        self.refresh = _StateRefresh(self.hass, "entry", self.client)
+        self.refresh.request = Mock()
+        self.later = self.hass.loop.call_later
+
+    async def test_failed_initial_reads_share_one_retry(self) -> None:
+        """Every entity type asks for it, but only one pass follows."""
+        self.hass.data = {DOMAIN: {"entry": {"refresh": self.refresh}}}
+        self.client.get_function_values = self.client.get_value = AsyncMock(
+            side_effect=GiraApiRequestError("limited", status_code=429)
+        )
+        entry = Mock(entry_id="entry")
+        temperature = GiraTemperatureSensor(
+            entry, self.client, cover("b"), "b-pos", "key", "suffix", "hub", None
+        )
+        function = cover("a")
+        for point in function["dataPoints"]:
+            point["name"] = point["uid"]
+        for entity in (
+            GiraCover(entry, self.client, function, "hub"),
+            temperature,
+        ):
+            entity.hass = self.hass
+            await entity._fetch_initial_state()
+        self.later.assert_called_once_with(10, self.refresh._retry)
+        self.refresh._retry()
+        self.refresh.request.assert_called_once()
+
+    async def test_no_retry_during_an_outage_or_after_unload(self) -> None:
+        """The monitor reconciles after an outage; unload cancels the timer."""
+        self.refresh.retry()
+        self.client.available = False
+        self.refresh._retry()
+        self.refresh.retry()
+        await self.refresh.stop()
+        self.later.return_value.cancel.assert_called_once()
+        self.refresh.retry()
+        self.assertEqual(self.later.call_count, 2)
+        self.refresh.request.assert_not_called()
 
 
 class TokenTests(unittest.IsolatedAsyncioTestCase):

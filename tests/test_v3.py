@@ -753,7 +753,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         device = Mock(id="device", identifiers={(DOMAIN, "aaaa")})
         with patch("custom_components.gira_one.dr") as registry:
             registry.async_entries_for_config_entry.return_value = [device]
-            update = registry.async_get.return_value.async_update_device
+            update = registry.async_get.return_value.async_remove_device
             _async_cleanup_stale_devices(self.hass, entry, {"functions": []})
             update.assert_not_called()
             config = self.simulator.ui_config("v3")
@@ -761,9 +761,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             update.assert_not_called()
             config["functions"].pop(0)
             _async_cleanup_stale_devices(self.hass, entry, config)
-            update.assert_called_once_with(
-                "device", remove_config_entry_id="test-entry"
-            )
+            update.assert_called_once_with("device")
 
     async def test_interrupted_response_body_is_a_connection_error(self) -> None:
         """Failures after the headers must reach the same handling as before them."""

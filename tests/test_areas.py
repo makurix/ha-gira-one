@@ -86,6 +86,7 @@ class AreaTests(unittest.IsolatedAsyncioTestCase):
             (cover, function("Covering", "Up-Down", "Position")),
             (climate, function("KNX.HeatingCooling", "Current", "Set-Point")),
             (sensor, function("KNX.HeatingCooling", "Current", "Set-Point")),
+            (sensor, function("KNX.HeatingCooling", "Temperature", "Set-Point")),
             (sensor, function("NumericFloatStatus", "Float")),
             (binary_sensor, function("BinaryStatus", "Binary")),
             (
