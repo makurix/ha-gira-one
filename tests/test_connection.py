@@ -178,12 +178,19 @@ class LoadedEntryTests(unittest.IsolatedAsyncioTestCase):
         found = []
         for platform in (switch, button, scene):
             add = Mock()
-            await platform.async_setup_entry(self.hass, self.entry, add)
+            with patch("custom_components.gira_one.scene._remove_deleted_scenes"):
+                await platform.async_setup_entry(self.hass, self.entry, add)
             found.extend(add.call_args.args[0])
         function = data.ui_config["functions"][0]
         found.append(
             GiraTemperatureSensor(
-                self.entry, self.client, function, "aaab", "key", "x", "hub", None
+                self.entry,
+                self.client,
+                function,
+                "hub",
+                None,
+                point=function["dataPoints"][0],
+                kind="key",
             )
         )
         for entity in found:

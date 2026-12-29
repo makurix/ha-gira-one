@@ -208,6 +208,7 @@ class ChannelTests(unittest.IsolatedAsyncioTestCase):
                         channel, omit=() if white else ("White", "Brightness", "RGBW")
                     )
                     entity = (await self.discover([fn]))[fn["uid"]]
+                    entity.async_write_ha_state = Mock()
                     mode = ColorMode.RGBW if white else ColorMode.RGB
                     self.assertEqual(entity.supported_color_modes, {mode})
                     self.assertEqual(entity.color_mode, mode)

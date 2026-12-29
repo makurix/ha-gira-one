@@ -33,6 +33,9 @@ and falls back to [v2](https://partner.gira.de/data3/Gira_IoT_REST_API_v2_DE.pdf
 - An unreadable data point is skipped during reconciliation. If Gira reports no supported functions at all, existing devices are kept.
 - Download diagnostics from the integration entry to see the server model, firmware, API version, function counts and time of the last successful request.
 - Gira scenes appear under their function device when the server supplies a scene number and writable recall datapoint. Each activation sends the published number once.
+- A scene deleted in Gira is removed from Home Assistant at the next start or project change, provided Gira delivered the function's complete scene list.
+- Lights offer only what the Gira project allows to be written. RGB and RGBW lights without a writable brightness are dimmed through their color values.
+- Known limit: Home Assistant always shows a brightness slider for tunable white lights. If the Gira project has no writable brightness for such a light, the slider has no effect.
 - v3 can suppress value callbacks after an event storm. A read-only reconciliation every five minutes recovers current states while callbacks are missing. It does not reset the server's protection or recover intermediate events.
 - HTTP 429 starts a five-second request cooldown. Commands are not automatically replayed. An invalid-token response reloads the entry once, which registers the client again with the stored credentials. Reauthentication starts only if that fails. Access denied to an individual UID does neither.
 - When the server does not respond, a second check about ten seconds later decides whether all entities become unavailable. Home Assistant then checks about every 30 seconds and refreshes readable states when the server is back. On an idle installation the five-minute check notices the outage.

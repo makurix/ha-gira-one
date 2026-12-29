@@ -10,7 +10,7 @@ from homeassistant.components.media_player import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entity import GiraStateEntity
+from .entity import GiraOneEntity
 from .runtime import GiraConfigEntry
 
 _CHANNELS = {
@@ -45,7 +45,7 @@ async def async_setup_entry(
     async_add_entities(GiraAudio.discover(entry, "media_player"))
 
 
-class GiraAudio(GiraStateEntity, MediaPlayerEntity):
+class GiraAudio(GiraOneEntity, MediaPlayerEntity):
     """Represent the controls and metadata exposed by one Gira audio function."""
 
     _attr_name = None
