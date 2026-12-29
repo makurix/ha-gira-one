@@ -13,7 +13,7 @@
 
 [![Open HACS in your Home Assistant and add this repository.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=makurix&repository=ha-gira-one&category=integration)
 
-[Installation](#installation) · [Supported devices](#supported-devices) · [Comparison](#comparison) · [Troubleshooting](#troubleshooting)
+[Installation](#installation) · [Supported devices](#supported-devices) · [Credits](#built-on-the-work-of-others) · [Troubleshooting](#troubleshooting)
 
 ## Why this integration
 
@@ -62,12 +62,12 @@ Copy the folder `custom_components/gira_one` into the `custom_components` folder
 3. Check the detected HTTPS address. If Gira needs a different one, enter it under **Manual callback base URL**, for example `https://ha.example.org:8123`.
 4. Submit. Gira tests the connection back to Home Assistant, and your devices appear.
 
-### Switching from another version
+### Already using a Gira One integration?
 
-Coming from `tbsv/ha-gira-one` or `TheLuBu/ha-gira-one`? Your devices, entities and automations can stay:
+If you use `tbsv/ha-gira-one` or `TheLuBu/ha-gira-one` and want to try this version, your devices, entities and automations can stay:
 
 1. Create a backup of Home Assistant.
-2. Remove the old repository in HACS, but **keep the Gira One entry** under **Devices & services**.
+2. Remove the current repository in HACS, but **keep the Gira One entry** under **Devices & services**.
 3. Install this version as described in step 1 above. You do not need to connect the server again.
 
 ## Supported devices
@@ -100,23 +100,14 @@ The [technical background](docs/HOW_IT_WORKS.md) lists all function types and ex
 - **Not part of that test:** plain switches, tunable white and RGB lights, fan coil units, sauna, trigger buttons, binary status values and audio.
 - **Tested on every change.** Automated tests run against a simulated Gira server with API v2 and v3, including a complete setup in Home Assistant.
 
-## Comparison
+## Built on the work of others
 
-This project is a fork and builds on the work of [tbsv](https://github.com/tbsv/ha-gira-one) and [TheLuBu](https://github.com/TheLuBu/ha-gira-one). Thank you both!
+This integration exists because two developers shared their work. Thank you both!
 
-| | tbsv 1.0.5 | TheLuBu 1.2.0-beta.2 | This version |
-|---|:---:|:---:|:---:|
-| Switches, lights, covers, heating | ✅ | ✅ | ✅ |
-| Gira API v3, with v2 as fallback | – | ✅ | ✅ |
-| Scenes, trigger buttons, status values, audio | – | ✅ | ✅ |
-| Philips Hue lamps | – | – | ✅ |
-| Heating limits and steps from the Gira project | – | – | ✅ |
-| Humidity with long-term statistics | – | – | ✅ |
-| Devices shown as unavailable during a server outage | – | – | ✅ |
-| Change the server address under **Reconfigure** | – | – | ✅ |
-| Notice when Gira stops reporting changes | – | – | ✅ |
+- **[tbsv](https://github.com/tbsv/ha-gira-one)** created the original integration: the connection to the Gira One Server, live updates, and support for switches, lights, covers and heating.
+- **[TheLuBu](https://github.com/TheLuBu/ha-gira-one)** extended it with Gira API v3, scenes, trigger buttons, status values, audio, diagnostics and the simulated Gira server used for testing.
 
-*Based on the source code of all three projects on 29 December 2026.*
+This version continues from there. It adds Philips Hue lamps, humidity with long-term statistics, heating limits from the Gira project, clear feedback during server outages, and a way to change the server address later.
 
 ## Troubleshooting
 
