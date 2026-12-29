@@ -87,7 +87,7 @@ def _form_error(err: Exception) -> str:
     if isinstance(err, GiraApiConnectionError):
         return "cannot_connect"
     if isinstance(err, GiraApiRequestError):
-        return "device_locked" if "locked" in str(err).lower() else "api_error"
+        return "device_locked" if err.status_code == 423 else "api_error"
     _LOGGER.error("Unexpected exception in the Gira One config flow", exc_info=err)
     return "unknown"
 
@@ -127,7 +127,7 @@ async def _async_validate_input(
         or f"{CLIENT_URN_PREFIX}:{await async_get_instance_id(hass)}"
     )
 
-    api_client = GiraApiClient(host, username, password, hass, auth_error_callback=None)
+    api_client = GiraApiClient(host, username, password, hass)
 
     # Step 1: Check if the host is a Gira device (unauthenticated)
     await api_client.check_api_availability()
@@ -191,7 +191,6 @@ class GiraOneConfigFlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is not None and not errors:
             host = _host(user_input[CONF_HOST])
             user_input = {**user_input, CONF_HOST: host}
-            self._async_abort_entries_match({CONF_HOST: host})
             try:
                 validated = await _async_validate_input(self.hass, user_input)
             except Exception as err:
@@ -199,16 +198,6 @@ class GiraOneConfigFlowHandler(ConfigFlow, domain=DOMAIN):
                 errors["base"] = _form_error(err)
             else:
                 await self.async_set_unique_id(validated["unique_id"])
-                # An address as identity may belong to an entry that moved elsewhere.
-                self._abort_if_unique_id_configured(
-                    updates=None
-                    if validated["unique_id"] == host
-                    else {CONF_HOST: host}
-                )
-                # The same server under another spelling returns the same token.
-                self._async_abort_entries_match(
-                    {"access_token": validated["access_token"]}
-                )
                 return self.async_create_entry(
                     title=validated["title"],
                     data={
@@ -258,6 +247,7 @@ class GiraOneConfigFlowHandler(ConfigFlow, domain=DOMAIN):
                     errors["base"] = _form_error(err)
                 else:
                     old_token, token = token, validated["access_token"]
+                    # The same server under another spelling returns the same token.
                     self._async_abort_entries_match({"access_token": token})
                     if not _is_same_project(self.hass, entry, ui_config):
                         errors["base"] = "different_server"

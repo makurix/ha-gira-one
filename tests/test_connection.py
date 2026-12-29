@@ -10,6 +10,7 @@ from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientConnectionError
+from homeassistant import loader
 from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
@@ -17,6 +18,7 @@ from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
+import custom_components
 import tests.test_baseline as baseline
 from custom_components.gira_one import async_setup_entry, button, scene, switch
 from custom_components.gira_one.api import (
@@ -466,7 +468,7 @@ class HostFlowTests(unittest.IsolatedAsyncioTestCase):
         for error, key in (
             (GiraApiAuthError("x"), "invalid_auth"),
             (GiraApiConnectionError("x"), "cannot_connect"),
-            (GiraApiRequestError("Device locked"), "device_locked"),
+            (GiraApiRequestError("x", status_code=423), "device_locked"),
             (GiraApiRequestError("x"), "api_error"),
             (RuntimeError("x"), "unknown"),
         ):
@@ -522,7 +524,7 @@ class HostFlowTests(unittest.IsolatedAsyncioTestCase):
         for error, key in (
             (GiraApiAuthError("x"), "invalid_auth"),
             (GiraApiConnectionError("x"), "cannot_connect"),
-            (GiraApiRequestError("Device locked"), "device_locked"),
+            (GiraApiRequestError("x", status_code=423), "device_locked"),
         ):
             with self.subTest(key=key):
                 self.api.register_client.side_effect = error
@@ -543,19 +545,10 @@ class HostFlowTests(unittest.IsolatedAsyncioTestCase):
         self.add_entry("192.0.2.11")
         with self.assertRaisesRegex(AbortFlow, "already_configured"):
             await self.reconfigure("192.0.2.11")
-        with self.assertRaisesRegex(AbortFlow, "already_configured"):
-            await self.flow("user").async_step_user(
-                {"host": "192.0.2.10", "username": "user", "password": "secret"}
-            )
         self.client_class.assert_not_called()
 
     async def test_same_server_under_another_name_is_refused(self) -> None:
         """Gira returns the known token, so both entries would share one client."""
-        self.api.register_client.return_value = "old-token"
-        with self.assertRaisesRegex(AbortFlow, "already_configured"):
-            await self.flow("user").async_step_user(
-                {"host": "gira.local", "username": "user", "password": "secret"}
-            )
         other = self.add_entry("192.0.2.11")
         self.hass.config_entries.async_update_entry(
             other, data={**other.data, "access_token": "other-token"}
@@ -580,13 +573,24 @@ class HostFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.reconfigure("https://192.0.2.98/")
         self.assertEqual(self.entry.data["host"], "192.0.2.98")
 
-    async def test_reused_old_address_does_not_redirect_the_entry(self) -> None:
-        """An address used as identity does not prove that it is the same server."""
-        self.hass.config_entries.async_update_entry(
-            self.entry, data={**self.entry.data, "host": "gira.local"}
+    async def test_second_server_is_refused(self) -> None:
+        """Two servers can use the same short IDs; repairing an entry still works."""
+        manager = self.hass.config_entries.flow
+        loader.async_setup(self.hass)
+        integration = loader.Integration.resolve_from_root(
+            self.hass, custom_components, DOMAIN
         )
-        with self.assertRaisesRegex(AbortFlow, "already_configured"):
-            await self.flow("user").async_step_user(
-                {"host": "192.0.2.10", "username": "user", "password": "secret"}
-            )
-        self.assertEqual(self.entry.data["host"], "gira.local")
+        self.hass.data[loader.DATA_INTEGRATIONS][DOMAIN] = integration
+        with patch("homeassistant.config_entries._load_integration"):
+            result = await manager.async_init(DOMAIN, context={"source": "user"})
+            self.assertEqual(result["reason"], "single_instance_allowed")
+            for source, step in (
+                ("reconfigure", "reconfigure"),
+                ("reauth", "reauth_confirm"),
+            ):
+                result = await manager.async_init(
+                    DOMAIN,
+                    context={"source": source, "entry_id": self.entry.entry_id},
+                    data=dict(self.entry.data) if source == "reauth" else None,
+                )
+                self.assertEqual(result["step_id"], step)

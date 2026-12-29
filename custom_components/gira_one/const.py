@@ -49,9 +49,7 @@ GIRA_FUNCTION_TYPE_TO_HA_PLATFORM = {
     "de.gira.schema.functions.TunableLight": LIGHT,
     FUNCTION_HUE_LIGHT: LIGHT,
     "de.gira.schema.functions.Covering": COVER,
-    "de.gira.schema.functions.SaunaHeating": CLIMATE,
     "de.gira.schema.functions.KNX.HeatingCooling": CLIMATE,
-    "de.gira.schema.functions.KNX.FanCoil": CLIMATE,
 }
 
 # --- Data Point Names ---
@@ -83,7 +81,6 @@ DP_HVAC_MODE = "Mode"  # Write-only, to set the HVAC mode
 DP_HVAC_STATUS_MODE = "Status"  # Read-only, to get the current HVAC mode
 DP_HVAC_HEATING_ACTIVE = "Heating"  # Read-only, indicates if heating is active
 DP_HVAC_COOLING_ACTIVE = "Cooling"  # Read-only, indicates if cooling is active
-DP_FAN_SPEED = "Fan-Speed"  # For FanCoil functions
 
 # --- Presets and Modes ---
 

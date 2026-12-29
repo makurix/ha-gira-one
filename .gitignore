@@ -15,8 +15,6 @@ coverage.xml
 .env
 .env.hardware
 .hardware/
-.dev-baseline/
-.dev-baseline.tar
 
 
 # Jetbrains

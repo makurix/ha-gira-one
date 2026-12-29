@@ -45,13 +45,12 @@
     "error": {
       "cannot_connect": "Die Verbindung zum Gira One Server konnte nicht hergestellt werden. Überprüfen Sie Host und Netzwerk.",
       "invalid_auth": "Ungültiger Benutzername oder ungültiges Passwort.",
-      "registration_failed": "Die Registrierung des Clients beim Gira One Server ist fehlgeschlagen.",
       "device_locked": "Der Gira One Server ist derzeit gesperrt. Versuchen Sie es später erneut.",
       "api_error": "Ein unerwarteter API-Fehler ist aufgetreten.",
       "unknown": "Ein unbekannter Fehler ist aufgetreten.",
       "invalid_callback_url": "Gib eine erreichbare HTTPS-Basisadresse mit Host und optionalem Port ein. Entferne Pfad, Zugangsdaten und URL-Parameter.",
       "callback_url_required": "Keine HTTPS-Adresse gefunden. Gib hier die HTTPS-Basisadresse von Home Assistant ein.",
-      "different_server": "Unter dieser Adresse läuft ein anderes Gira-Projekt: Die meisten bekannten Geräte gibt es dort nicht. Es wurde nichts geändert. Füge einen weiteren Server als neuen Eintrag hinzu."
+      "different_server": "Unter dieser Adresse läuft ein anderes Gira-Projekt: Die meisten bekannten Geräte gibt es dort nicht. Es wurde nichts geändert."
     },
     "abort": {
       "already_configured": "Dieser Gira One Server ist bereits konfiguriert.",
