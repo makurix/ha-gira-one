@@ -478,6 +478,61 @@ class HostFlowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["errors"], {"base": key})
         self.assertEqual(self.entry.data["host"], "192.0.2.10")
 
+    async def reauth(self, user_input: dict | None = None) -> dict:
+        """Open the login dialog of the entry and submit it if input is given."""
+        flow = self.flow("reauth")
+        flow.context["entry_id"] = self.entry.entry_id
+        form = await flow.async_step_reauth(self.entry.data)
+        if user_input is None:
+            return form
+        return await flow.async_step_reauth_confirm(user_input)
+
+    async def test_reauth_stores_the_new_login(self) -> None:
+        """Address, identity and callback override of the entry stay."""
+        self.hass.config_entries.async_update_entry(
+            self.entry, data={**self.entry.data, "callback_url": "https://ha.example"}
+        )
+        form = await self.reauth()
+        self.assertEqual(form["step_id"], "reauth_confirm")
+        self.assertEqual(form["description_placeholders"]["host"], "192.0.2.10")
+        result = await self.reauth({"username": "new-user", "password": "new-secret"})
+        self.assertEqual(result["reason"], "reauth_successful")
+        self.assertEqual(
+            self.client_class.call_args.args[:3],
+            ("192.0.2.10", "new-user", "new-secret"),
+        )
+        data = dict(self.entry.data)
+        self.assertEqual(
+            data.pop("client_id"), self.api.register_client.call_args[0][0]
+        )
+        self.assertEqual(
+            data,
+            {
+                "host": "192.0.2.10",
+                "username": "new-user",
+                "password": "new-secret",
+                "callback_url": "https://ha.example",
+                "access_token": "new-token",
+            },
+        )
+        self.assertEqual(self.entry.unique_id, "192.0.2.10")
+        self.hass.config_entries.async_schedule_reload.assert_called_once()
+
+    async def test_failed_reauth_keeps_the_entry(self) -> None:
+        """A typo or an unreachable server shows an error and allows a retry."""
+        before = dict(self.entry.data)
+        for error, key in (
+            (GiraApiAuthError("x"), "invalid_auth"),
+            (GiraApiConnectionError("x"), "cannot_connect"),
+            (GiraApiRequestError("Device locked"), "device_locked"),
+        ):
+            with self.subTest(key=key):
+                self.api.register_client.side_effect = error
+                result = await self.reauth({"username": "user", "password": "typo"})
+                self.assertEqual(result["errors"], {"base": key})
+        self.assertEqual(dict(self.entry.data), before)
+        self.hass.config_entries.async_schedule_reload.assert_not_called()
+
     async def test_same_address_needs_no_server(self) -> None:
         """Changing only the callback address works while Gira is offline."""
         result = await self.reconfigure("192.0.2.10")
