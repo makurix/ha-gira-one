@@ -28,6 +28,7 @@ from .const import (
     DATA_UI_CONFIG,
     DOMAIN,
     DP_CURRENT_TEMP,
+    DP_DOCUMENTED_CURRENT_TEMP,
     DP_TARGET_TEMP,
     GIRA_FUNCTION_TYPE_TO_HA_PLATFORM,
 )
@@ -38,6 +39,7 @@ _LOGGER = logging.getLogger(__name__)
 # Maps data point name to (translation_key, unique_id_suffix)
 _TEMP_SENSOR_TYPES: dict[str, tuple[str, str]] = {
     DP_CURRENT_TEMP: ("current_temperature", "current_temperature"),
+    DP_DOCUMENTED_CURRENT_TEMP: ("current_temperature", "current_temperature"),
     DP_TARGET_TEMP: ("target_temperature", "target_temperature"),
 }
 
@@ -69,6 +71,8 @@ async def async_setup_entry(
 
         for dp_name, (translation_key, uid_suffix) in _TEMP_SENSOR_TYPES.items():
             if dp_name not in data_points:
+                continue
+            if dp_name == DP_DOCUMENTED_CURRENT_TEMP and DP_CURRENT_TEMP in data_points:
                 continue
             entities.append(
                 GiraTemperatureSensor(
@@ -161,6 +165,7 @@ class GiraTemperatureSensor(GiraAvailability, SensorEntity):
                 self._attr_unique_id,
                 err,
             )
+            self._retry_read()
             return
 
         for dp_value_info in data.get("values", []):

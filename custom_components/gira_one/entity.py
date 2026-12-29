@@ -47,6 +47,10 @@ class GiraAvailability(Entity):
             )
         )
 
+    def _retry_read(self) -> None:
+        """Have a failed initial read repeated with the next reconciliation."""
+        self.hass.data[DOMAIN][self._config_entry_id]["refresh"].retry()
+
 
 class GiraOneEntity(GiraAvailability, ABC):
     """Base class for Gira One entities."""
@@ -152,10 +156,16 @@ class GiraOneEntity(GiraAvailability, ABC):
         if self._update_state_from_dp_value(dp_uid, value):
             self.async_write_ha_state()
 
-    @abstractmethod
     async def _fetch_initial_state(self) -> None:
-        """Fetch the initial state of the entity's data points."""
-        raise NotImplementedError
+        """Initialize the same attributes updated by push and reconciliation."""
+        try:
+            data = await self._api.get_function_values(self._function_data)
+        except GiraApiClientError as err:
+            _LOGGER.debug("Initial Gira state unavailable: %s", err)
+            self._retry_read()
+            return
+        for point in data.get("values", []):
+            self._update_state_from_dp_value(point["uid"], point.get("value"))
 
     @abstractmethod
     def _update_state_from_dp_value(self, dp_uid_updated: str, value: Any) -> bool:
@@ -168,7 +178,7 @@ class GiraOneEntity(GiraAvailability, ABC):
 
 
 class GiraStateEntity(GiraOneEntity):
-    """Shared discovery and initial reads for function-level state entities."""
+    """Shared discovery for function-level state entities."""
 
     @classmethod
     def discover(
@@ -198,13 +208,3 @@ class GiraStateEntity(GiraOneEntity):
     @abstractmethod
     def supported(self) -> bool:
         """Whether this function exposes the required datapoints."""
-
-    async def _fetch_initial_state(self) -> None:
-        """Initialize the same attributes updated by push and reconciliation."""
-        try:
-            data = await self._api.get_function_values(self._function_data)
-        except GiraApiClientError as err:
-            _LOGGER.debug("Initial Gira state unavailable: %s", err)
-            return
-        for point in data.get("values", []):
-            self._update_state_from_dp_value(point["uid"], point.get("value"))

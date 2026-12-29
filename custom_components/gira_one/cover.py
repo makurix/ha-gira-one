@@ -149,20 +149,6 @@ class GiraCover(GiraOneEntity, CoverEntity):
         # Just short of the end is not closed.
         return 100 - (99 if 99 < percentage < 100 else round(percentage))
 
-    async def _fetch_initial_state(self) -> None:
-        """Fetch the initial state of the cover."""
-        try:
-            data = await self._api.get_function_values(self._function_data)
-            if data and "values" in data:
-                for dp_value_info in data["values"]:
-                    self._update_state_from_dp_value(
-                        dp_value_info["uid"], dp_value_info["value"]
-                    )
-        except Exception as e:
-            _LOGGER.exception(
-                "Error fetching initial state for cover %s: %s", self._display_name, e
-            )
-
     def _update_state_from_dp_value(self, dp_uid_updated: str, value: Any) -> bool:
         """Update internal state. Returns True if state changed."""
         changed = False

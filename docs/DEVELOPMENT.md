@@ -4,7 +4,7 @@ Requires Git and Docker Desktop with Linux containers. No host Python, Gira
 credentials or connection to the real installation is needed for the simulator.
 
 The simulator, tests and disposable demo share a Python 3.14 slim image with
-Home Assistant **2026.11.2**, its matching frontend, and the dependencies used
+Home Assistant **2026.12.4**, its matching frontend, and the dependencies used
 by onboarding and the tested integrations. Home Assistant may log setup errors
 for optional core integrations outside the demo, including camera/stream, voice
 assist and infrared. The hardware profile uses the

@@ -82,6 +82,7 @@ DP_MOVEMENT = "Movement"
 
 # Climate
 DP_CURRENT_TEMP = "Current"
+DP_DOCUMENTED_CURRENT_TEMP = "Temperature"  # Name in the API v3 document
 DP_TARGET_TEMP = "Set-Point"
 DP_HVAC_ON_OFF = "OnOff"
 DP_HVAC_MODE = "Mode"  # Write-only, to set the HVAC mode

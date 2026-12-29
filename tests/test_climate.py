@@ -57,6 +57,18 @@ class GiraClimateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entity.hvac_modes, [HVACMode.HEAT])
         self.assertEqual(entity.hvac_mode, HVACMode.HEAT)
 
+    def test_both_names_of_the_room_temperature(self) -> None:
+        """The API document says Temperature; actual firmware sends Current."""
+        entity, _ = climate()
+        entity._update_state_from_dp_value("Current", "21.5")
+        self.assertEqual(entity.native_current_temperature, 21.5)
+        entity._data_points["Temperature"] = {"uid": "Temperature"}
+        entity._update_state_from_dp_value("Temperature", "5")
+        self.assertEqual(entity.native_current_temperature, 21.5)
+        del entity._data_points["Current"]
+        entity._update_state_from_dp_value("Temperature", "22")
+        self.assertEqual(entity.native_current_temperature, 22)
+
     async def test_off_is_kept_when_the_controller_has_it(self) -> None:
         """Switching off and back on returns to the mode Gira last reported."""
         entity, api = climate(on_off=True)

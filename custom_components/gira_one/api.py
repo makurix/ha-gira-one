@@ -65,6 +65,8 @@ class GiraApiClient:
         self._api_version = API_VERSION
         self._rate_limit_until = 0.0
         self._point_read_channels: set[str | None] = set()
+        self._event_count = 0
+        self._events: dict[str, tuple[int, Any]] = {}
         self.last_success: datetime | None = None
 
     async def _request(
@@ -287,8 +289,22 @@ class GiraApiClient:
 
     async def get_value(self, uid: str) -> dict[str, Any]:
         """Get value(s) for a specific UID (datapoint or function)."""
+        started = self._event_count
         status, data = await self._request("GET", f"/{self._api_version}/values/{uid}")
+        self._apply_events(data.get("values", []), started)
         return data
+
+    def record_event(self, uid: str, value: Any) -> None:
+        """Remember a pushed value, which outranks reads already on their way."""
+        self._event_count += 1
+        self._events[uid] = (self._event_count, value)
+
+    def _apply_events(self, values: list[dict[str, Any]], started: int) -> None:
+        """Replace values that Gira has changed since the read started."""
+        for point in values:
+            count, value = self._events.get(point.get("uid"), (0, None))
+            if count > started:
+                point["value"] = value
 
     async def get_ui_config_uid(self) -> str | None:
         """Read the lightweight configuration identifier of this server."""
@@ -312,14 +328,15 @@ class GiraApiClient:
             if points <= {value["uid"] for value in values}:
                 return {"values": [value for value in values if value["uid"] in points]}
             self._point_read_channels.add(channel)
-        return {
-            "values": [
-                value
-                for datapoint in function.get("dataPoints", [])
-                if datapoint.get("canRead")
-                for value in await self._get_available_values(datapoint["uid"])
-            ]
-        }
+        started = self._event_count
+        values = [
+            value
+            for datapoint in function.get("dataPoints", [])
+            if datapoint.get("canRead")
+            for value in await self._get_available_values(datapoint["uid"])
+        ]
+        self._apply_events(values, started)
+        return {"values": values}
 
     async def _get_available_values(self, uid: str) -> list[dict[str, Any]]:
         """Read a UID; return nothing if only this UID cannot be served."""

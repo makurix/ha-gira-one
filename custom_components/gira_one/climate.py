@@ -28,6 +28,7 @@ from .const import (
     DATA_LOCATION_MAP,
     DATA_UI_CONFIG,
     DP_CURRENT_TEMP,
+    DP_DOCUMENTED_CURRENT_TEMP,
     DP_HVAC_COOLING_ACTIVE,
     DP_HVAC_HEATING_ACTIVE,
     DP_HVAC_MODE,
@@ -97,8 +98,7 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
     """Representation of a Gira Climate device."""
 
     _attr_translation_key = "gira_one"
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
-    _enable_turn_on_off_backwards_compatibility = False
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_assumed_state = True
 
     def __init__(
@@ -115,8 +115,8 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
         )
 
         # Climate-specific attributes
-        self._attr_current_temperature: float | None = None
-        self._attr_target_temperature: float | None = None
+        self._attr_native_current_temperature: float | None = None
+        self._attr_native_target_temperature: float | None = None
         self._attr_hvac_mode: HVACMode | None = None
         self._attr_hvac_action: HVACAction | None = None
         self._attr_preset_mode: str | None = None
@@ -186,30 +186,19 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
             modes.append(active)
         return modes
 
-    async def _fetch_initial_state(self) -> None:
-        """Fetch the initial state of the climate device."""
-        try:
-            data = await self._api.get_function_values(self._function_data)
-            if data and "values" in data:
-                for dp_value_info in data["values"]:
-                    self._update_state_from_dp_value(
-                        dp_value_info["uid"], dp_value_info["value"]
-                    )
-        except Exception as e:
-            _LOGGER.exception(
-                "Error fetching initial state for climate %s: %s", self._display_name, e
-            )
-
     def _update_state_from_dp_value(self, dp_uid_updated: str, value: Any) -> bool:
         """Update internal state. Returns True if state changed."""
         changed = False
         for dp_name, dp_info in self._data_points.items():
             if dp_info["uid"] == dp_uid_updated:
                 try:
-                    if dp_name == DP_CURRENT_TEMP:
-                        self._attr_current_temperature = float(value)
+                    if dp_name == DP_CURRENT_TEMP or (
+                        dp_name == DP_DOCUMENTED_CURRENT_TEMP
+                        and not self._has_dp(DP_CURRENT_TEMP)
+                    ):
+                        self._attr_native_current_temperature = float(value)
                     elif dp_name == DP_TARGET_TEMP:
-                        self._attr_target_temperature = float(value)
+                        self._attr_native_target_temperature = float(value)
                     elif dp_name == DP_HVAC_ON_OFF:
                         self._is_on_dp_value = bool(int(value))
                     elif dp_name == DP_HVAC_STATUS_MODE:
@@ -272,7 +261,7 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
             )
             await self._send_command(DP_TARGET_TEMP, temperature)
             # Optimistic update for responsiveness
-            self._attr_target_temperature = temperature
+            self._attr_native_target_temperature = temperature
             self.async_write_ha_state()
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
