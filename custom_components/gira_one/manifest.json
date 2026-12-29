@@ -5,15 +5,15 @@
     "hubs_protocols.building_automation"
   ],
   "codeowners": [
-    "@tbsv"
+    "@makurix"
   ],
   "config_flow": true,
   "dependencies": [
     "http"
   ],
-  "documentation": "https://github.com/tbsv/ha-gira-one",
+  "documentation": "https://github.com/makurix/ha-gira-one",
   "iot_class": "local_push",
-  "issue_tracker": "https://github.com/tbsv/ha-gira-one/issues",
+  "issue_tracker": "https://github.com/makurix/ha-gira-one/issues",
   "loggers": [
     "custom_components.gira_one"
   ],
