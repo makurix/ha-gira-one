@@ -115,6 +115,8 @@ contains the API migration and its additional regression tests.
 
 After the migration, the regression suite exercises v3 and v2. GitHub Actions
 also runs the complete HA smoke test separately against both simulator versions.
+A second job runs the regression suite with the oldest supported Home Assistant
+version from `hacs.json`.
 The v3 client opts into batched callbacks and performs a read-only state refresh
 every five minutes. This recovers current state if callbacks are suppressed; it
 cannot restore intermediate events or disable the firmware's protection.
