@@ -48,7 +48,8 @@
     },
     "abort": {
       "already_configured": "Dieser Gira One Server ist bereits konfiguriert.",
-      "reauth_successful": "Neuauthentifizierung erfolgreich."
+      "reauth_successful": "Neuauthentifizierung erfolgreich.",
+      "reconfigure_successful": "Die Adresse wurde aktualisiert."
     }
   },
   "options": {

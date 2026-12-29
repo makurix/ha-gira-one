@@ -83,6 +83,15 @@ class FunctionReadTests(unittest.IsolatedAsyncioTestCase):
                 points = ["b-pos", "b-move"]
                 self.assertEqual(await self.read("b"), (points, points))
 
+    async def test_unreadable_point_is_reported_once(self) -> None:
+        """Repeating it every five minutes would bury other messages."""
+        function = {"uid": "f", "dataPoints": [{"uid": "f-a", "canRead": True}]}
+        self.client.get_value.side_effect = GiraApiRequestError("no", status_code=422)
+        with self.assertLogs("custom_components.gira_one.api") as logs:
+            for _ in range(3):
+                await self.client.get_function_values(function)
+        self.assertEqual(len(logs.output), 1)
+
     async def test_server_errors_end_the_read(self) -> None:
         """A locked or limited server must not receive the single reads too."""
         for status in (423, 429, 502):
