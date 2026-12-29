@@ -81,7 +81,8 @@ class GiraHueLightTests(unittest.IsolatedAsyncioTestCase):
             (("ColorTemperature", "xyY"), {ColorMode.COLOR_TEMP, ColorMode.XY}),
             (("ColorTemperature",), {ColorMode.COLOR_TEMP}),
             (("xyY",), {ColorMode.XY}),
-            ((), {ColorMode.BRIGHTNESS}),
+            (("Brightness",), {ColorMode.BRIGHTNESS}),
+            ((), {ColorMode.ONOFF}),
         ):
             with self.subTest(writable=writable):
                 light = self.make(*writable)

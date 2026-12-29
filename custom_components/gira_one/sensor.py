@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import math
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -12,32 +11,22 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, UnitOfTemperature
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .api import GiraApiClient, GiraApiClientError
+from .api import GiraApiClient
 from .const import (
     CLIMATE,
-    DOMAIN,
     DP_CURRENT_TEMP,
     DP_DOCUMENTED_CURRENT_TEMP,
     DP_TARGET_TEMP,
     GIRA_FUNCTION_TYPE_TO_HA_PLATFORM,
-    SIGNAL_DATA_UPDATE,
+    SENSOR,
 )
-from .entity import GiraAvailability, GiraStateEntity
+from .entity import GiraOneEntity, finite_float
 from .runtime import GiraConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
-
-# Maps data point name to (translation_key, unique_id_suffix)
-_TEMP_SENSOR_TYPES: dict[str, tuple[str, str]] = {
-    DP_CURRENT_TEMP: ("current_temperature", "current_temperature"),
-    DP_DOCUMENTED_CURRENT_TEMP: ("current_temperature", "current_temperature"),
-    DP_TARGET_TEMP: ("target_temperature", "target_temperature"),
-}
 
 
 async def async_setup_entry(
@@ -47,56 +36,37 @@ async def async_setup_entry(
 ) -> None:
     """Set up Gira One sensor entities from a config entry."""
     data = config_entry.runtime_data
-    api_client = data.client
-    ui_config = data.ui_config
-    location_map = data.location_map
-    hub_device_id = data.hub_device_id
-
-    entities: list[SensorEntity] = list(
-        GiraFloatStatus.discover(config_entry, "sensor")
-    )
-    for function_data in ui_config.get("functions", []):
+    entities: list[SensorEntity] = list(GiraFloatStatus.discover(config_entry, SENSOR))
+    for function in data.ui_config.get("functions", []):
         if (
-            GIRA_FUNCTION_TYPE_TO_HA_PLATFORM.get(function_data.get("functionType"))
+            GIRA_FUNCTION_TYPE_TO_HA_PLATFORM.get(function.get("functionType"))
             != CLIMATE
         ):
             continue
-
-        data_points = {dp["name"]: dp for dp in function_data.get("dataPoints", [])}
-        suggested_area = location_map.get(function_data.get("uid"))
-
-        for dp_name, (translation_key, uid_suffix) in _TEMP_SENSOR_TYPES.items():
-            if dp_name not in data_points:
-                continue
-            if dp_name == DP_DOCUMENTED_CURRENT_TEMP and DP_CURRENT_TEMP in data_points:
-                continue
-            entities.append(
-                GiraTemperatureSensor(
-                    config_entry=config_entry,
-                    api_client=api_client,
-                    function_data=function_data,
-                    dp_uid=data_points[dp_name]["uid"],
-                    translation_key=translation_key,
-                    uid_suffix=uid_suffix,
-                    hub_device_id=hub_device_id,
-                    suggested_area=suggested_area,
-                )
+        points = {dp["name"]: dp for dp in function.get("dataPoints", [])}
+        current = points.get(DP_CURRENT_TEMP) or points.get(DP_DOCUMENTED_CURRENT_TEMP)
+        entities.extend(
+            GiraTemperatureSensor(
+                config_entry,
+                data.client,
+                function,
+                data.hub_device_id,
+                data.location_map.get(function["uid"]),
+                point=point,
+                kind=kind,
             )
-            _LOGGER.info(
-                "Adding Gira %s sensor: %s (UID: %s)",
-                dp_name,
-                function_data.get("displayName"),
-                function_data.get("uid"),
+            for kind, point in (
+                ("current_temperature", current),
+                ("target_temperature", points.get(DP_TARGET_TEMP)),
             )
-
+            if point
+        )
     async_add_entities(entities)
 
 
-class GiraTemperatureSensor(GiraAvailability, SensorEntity):
+class GiraTemperatureSensor(GiraOneEntity, SensorEntity):
     """Temperature sensor exposed alongside a Gira climate function."""
 
-    _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_device_class = SensorDeviceClass.TEMPERATURE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
@@ -106,73 +76,31 @@ class GiraTemperatureSensor(GiraAvailability, SensorEntity):
         config_entry: GiraConfigEntry,
         api_client: GiraApiClient,
         function_data: dict[str, Any],
-        dp_uid: str,
-        translation_key: str,
-        uid_suffix: str,
         hub_device_id: str,
         suggested_area: str | None,
+        *,
+        point: dict[str, Any],
+        kind: str,
     ) -> None:
         """Initialize the temperature sensor."""
-        self._config_entry = config_entry
-        self._api = api_client
-        self._function_uid = function_data["uid"]
-        self._dp_uid = dp_uid
-
-        self._attr_unique_id = f"{self._function_uid}_{uid_suffix}"
-        self._attr_translation_key = translation_key
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, self._function_uid)},
-            name=function_data.get("displayName"),
-            manufacturer="Gira",
-            model=function_data.get("functionType", "Unknown Gira Function"),
-            # 'via_device_id' replaces the deprecated identifier-based
-            # 'via_device' (deprecated since HA 2026.8).
-            via_device_id=hub_device_id,
-            suggested_area=suggested_area,
+        super().__init__(
+            config_entry,
+            api_client,
+            # Only this point is read; the climate entity already reads all of them.
+            {**function_data, "dataPoints": [point]},
+            hub_device_id,
+            suggested_area,
         )
+        self._point_uid = point["uid"]
+        self._attr_unique_id = f"{function_data['uid']}_{kind}"
+        self._attr_translation_key = kind
 
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to dispatcher updates and fetch initial state."""
-        await super().async_added_to_hass()
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{SIGNAL_DATA_UPDATE}_{self._config_entry.entry_id}",
-                self._handle_value_update,
-            )
-        )
-        await self._fetch_initial_state()
-
-    @callback
-    def _handle_value_update(self, dp_uid: str, value: Any) -> None:
-        """Handle a dispatched value update for our data point."""
-        if dp_uid != self._dp_uid:
-            return
-        if self._set_value(value):
-            self.async_write_ha_state()
-
-    async def _fetch_initial_state(self) -> None:
-        """Fetch the initial value of the temperature data point."""
-        try:
-            data = await self._api.get_value(self._dp_uid)
-        except GiraApiClientError as err:
-            _LOGGER.debug(
-                "Error fetching initial state for sensor %s: %s",
-                self._attr_unique_id,
-                err,
-            )
-            self._retry_read()
-            return
-
-        for dp_value_info in data.get("values", []):
-            if dp_value_info.get("uid") == self._dp_uid:
-                self._set_value(dp_value_info.get("value"))
-                break
-
-    def _set_value(self, value: Any) -> bool:
+    def _update_state_from_dp_value(self, dp_uid_updated: str, value: Any) -> bool:
         """Parse and store the temperature value, returning True if changed."""
+        if dp_uid_updated != self._point_uid:
+            return False
         try:
-            new_value = float(value)
+            new_value = finite_float(value)
         except (TypeError, ValueError):
             _LOGGER.warning(
                 "Could not parse temperature value '%s' for sensor %s",
@@ -180,14 +108,13 @@ class GiraTemperatureSensor(GiraAvailability, SensorEntity):
                 self._attr_unique_id,
             )
             return False
-
         if self._attr_native_value == new_value:
             return False
         self._attr_native_value = new_value
         return True
 
 
-class GiraFloatStatus(GiraStateEntity, SensorEntity):
+class GiraFloatStatus(GiraOneEntity, SensorEntity):
     """Represent a numeric GPA status value."""
 
     _attr_name = None
@@ -234,10 +161,8 @@ class GiraFloatStatus(GiraStateEntity, SensorEntity):
         if dp_uid_updated != self._get_dp_uid("Float"):
             return False
         try:
-            parsed = float(str(value))
-        except (ValueError, TypeError):
-            parsed = None
-        if parsed is not None and not math.isfinite(parsed):
+            parsed = finite_float(str(value))
+        except ValueError:
             parsed = None
         if parsed == self.native_value:
             return False

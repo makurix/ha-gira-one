@@ -4,7 +4,7 @@ import asyncio
 import unittest
 from tempfile import TemporaryDirectory
 from types import MappingProxyType
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.config_entries import ConfigEntries, ConfigEntry
@@ -63,11 +63,12 @@ async def entities(platform: object, item: dict) -> list:
         ui_config={"functions": [item]}, location_map={item["uid"]: "Kitchen"}
     )
     add = Mock()
-    await platform.async_setup_entry(
-        Mock(),
-        Mock(entry_id="entry", domain=DOMAIN, runtime_data=data),
-        add,
-    )
+    with patch("custom_components.gira_one.scene._remove_deleted_scenes"):
+        await platform.async_setup_entry(
+            Mock(),
+            Mock(entry_id="entry", domain=DOMAIN, runtime_data=data),
+            add,
+        )
     return list(add.call_args.args[0])
 
 

@@ -13,7 +13,6 @@ from homeassistant.components.cover import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .api import GiraApiClient
 from .const import (
     COVER,
     DP_MOVEMENT,
@@ -21,7 +20,6 @@ from .const import (
     DP_SLAT_POSITION,
     DP_STEP_UP_DOWN,
     DP_UP_DOWN,
-    GIRA_FUNCTION_TYPE_TO_HA_PLATFORM,
 )
 from .entity import GiraOneEntity
 from .runtime import GiraConfigEntry
@@ -35,34 +33,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Gira Cover entities from a config entry."""
-    data = config_entry.runtime_data
-    api_client = data.client
-    ui_config = data.ui_config
-    location_map = data.location_map
-    hub_device_id = data.hub_device_id
-
-    entities = []
-    for function_data in ui_config.get("functions", []):
-        if (
-            GIRA_FUNCTION_TYPE_TO_HA_PLATFORM.get(function_data.get("functionType"))
-            == COVER
-        ):
-            suggested_area = location_map.get(function_data.get("uid"))
-            entities.append(
-                GiraCover(
-                    config_entry,
-                    api_client,
-                    function_data,
-                    hub_device_id,
-                    suggested_area,
-                )
-            )
-            _LOGGER.info(
-                "Adding Gira Cover: %s (UID: %s)",
-                function_data.get("displayName"),
-                function_data.get("uid"),
-            )
-    async_add_entities(entities)
+    async_add_entities(GiraCover.discover(config_entry, COVER))
 
 
 class GiraCover(GiraOneEntity, CoverEntity):
@@ -71,18 +42,9 @@ class GiraCover(GiraOneEntity, CoverEntity):
     # Activate optimistic mode
     _attr_assumed_state = True
 
-    def __init__(
-        self,
-        config_entry: GiraConfigEntry,
-        api_client: GiraApiClient,
-        function_data: dict[str, Any],
-        hub_device_id: str,
-        suggested_area: str | None = None,
-    ) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the Gira Cover."""
-        super().__init__(
-            config_entry, api_client, function_data, hub_device_id, suggested_area
-        )
+        super().__init__(*args, **kwargs)
 
         self._attr_current_cover_position: int | None = None
         self._attr_current_cover_tilt_position: int | None = None
@@ -179,7 +141,7 @@ class GiraCover(GiraOneEntity, CoverEntity):
                             self._attr_is_closing = False
                             changed = True
 
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, OverflowError):
                     _LOGGER.warning(
                         "Could not parse value '%s' for cover DP %s on entity %s",
                         value,
@@ -271,13 +233,7 @@ class GiraCover(GiraOneEntity, CoverEntity):
 
     async def async_stop_cover_tilt(self, **kwargs: Any) -> None:
         """Stop the cover tilt."""
-        await self._send_command(DP_STEP_UP_DOWN, 1)
-
-        # Optimistic update
-        self._attr_is_moving = False
-        self._attr_is_opening = False
-        self._attr_is_closing = False
-        self.async_write_ha_state()
+        await self.async_stop_cover()
 
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Set the cover tilt position."""

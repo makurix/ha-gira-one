@@ -112,6 +112,31 @@ class StatusAudioTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertFalse(await self.entities(platform, function(kind, point, {})))
 
+    async def test_temperature_sensors(self) -> None:
+        """They keep their IDs, read one point each and ignore unusable numbers."""
+        points = {"Current": "re", "Temperature": "re", "Set-Point": "rwe"}
+        fn = function("KNX.HeatingCooling", "RoomTemperature", points)
+        current, target = await self.entities(sensor, fn)
+        for entity, kind, point in (
+            (current, "current_temperature", "Current"),
+            (target, "target_temperature", "Set-Point"),
+        ):
+            self.assertEqual(entity.unique_id, f"aaaa_{kind}")
+            self.assertEqual(entity.translation_key, kind)
+            self.assertEqual(entity.device_info["identifiers"], {("gira_one", "aaaa")})
+            uid = point + "-uid"
+            self.client.get_function_values.return_value = {
+                "values": [{"uid": uid, "value": "NaN"}]
+            }
+            await entity._fetch_initial_state()
+            [read] = self.client.get_function_values.await_args.args
+            self.assertEqual([dp["uid"] for dp in read["dataPoints"]], [uid])
+            self.assertIsNone(entity.native_value)
+            for value, changed in (("21.5", True), ("inf", False), ("x", False)):
+                self.assertIs(entity._update_state_from_dp_value(uid, value), changed)
+            self.assertFalse(entity._update_state_from_dp_value("Temperature-uid", "5"))
+            self.assertEqual(entity.native_value, 21.5)
+
     async def test_audio_discovery_reads_and_commands(self) -> None:
         """Exercise all supported channel contracts, transport, metadata and optional writes."""
         for kind, channel in (

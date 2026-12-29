@@ -1,6 +1,7 @@
 """Base entity for the Gira One integration."""
 
 import logging
+import math
 from abc import ABC, abstractmethod
 from typing import Any, Self
 
@@ -22,38 +23,21 @@ from .runtime import GiraConfigEntry
 _LOGGER = logging.getLogger(__name__)
 
 
-class GiraAvailability(Entity):
-    """Show an entity as unavailable while the Gira server does not respond."""
-
-    _api: GiraApiClient
-    _config_entry: GiraConfigEntry
-
-    @property
-    def available(self) -> bool:
-        """Return whether the server responds."""
-        return self._api.available
-
-    async def async_added_to_hass(self) -> None:
-        """Follow outages and recoveries."""
-        await super().async_added_to_hass()
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{SIGNAL_AVAILABILITY}_{self._config_entry.entry_id}",
-                self.async_write_ha_state,
-            )
-        )
-
-    def _retry_read(self) -> None:
-        """Have a failed initial read repeated with the next reconciliation."""
-        self._config_entry.runtime_data.refresh.retry()
+def finite_float(value: Any) -> float:
+    """Parse a number; HA refuses NaN and infinity as a state."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{value} is not finite")
+    return number
 
 
-class GiraOneEntity(GiraAvailability, ABC):
-    """Base class for Gira One entities."""
+class GiraFunctionEntity(Entity):
+    """Tie an entity to one Gira function and to the server's availability."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
+    # Overridden where a function may lack the points the entity needs.
+    supported = True
 
     def __init__(
         self,
@@ -76,7 +60,7 @@ class GiraOneEntity(GiraAvailability, ABC):
             function_data.get("displayName") or f"Gira Entity {function_data['uid']}"
         )
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, self.unique_id)},
+            identifiers={(DOMAIN, function_data["uid"])},
             name=self._display_name,
             manufacturer="Gira",
             model=function_data.get("functionType", "Unknown Gira Function"),
@@ -90,6 +74,49 @@ class GiraOneEntity(GiraAvailability, ABC):
         self._data_points: dict[str, dict[str, Any]] = {
             dp["name"]: dp for dp in function_data.get("dataPoints", [])
         }
+
+    @classmethod
+    def discover(
+        cls,
+        entry: GiraConfigEntry,
+        platform: str,
+        classes: dict[str, type[Self]] | None = None,
+    ) -> list[Self]:
+        """Build entities of this class, or of the one given for a function type."""
+        data = entry.runtime_data
+        entities = []
+        for function in data.ui_config.get("functions", []):
+            if (
+                GIRA_FUNCTION_TYPE_TO_HA_PLATFORM.get(function.get("functionType"))
+                != platform
+            ):
+                continue
+            entity = (classes or {}).get(function["functionType"], cls)(
+                entry,
+                data.client,
+                function,
+                data.hub_device_id,
+                data.location_map.get(function["uid"]),
+            )
+            if entity.supported:
+                entities.append(entity)
+        return entities
+
+    @property
+    def available(self) -> bool:
+        """Return whether the server responds."""
+        return self._api.available
+
+    async def async_added_to_hass(self) -> None:
+        """Follow outages and recoveries."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                f"{SIGNAL_AVAILABILITY}_{self._config_entry.entry_id}",
+                self.async_write_ha_state,
+            )
+        )
 
     def _get_dp_uid(self, dp_name: str) -> str | None:
         """Get the UID for a data point by its name."""
@@ -135,6 +162,10 @@ class GiraOneEntity(GiraAvailability, ABC):
         if not accepted:
             raise HomeAssistantError("Gira rejected command")
 
+
+class GiraOneEntity(GiraFunctionEntity, ABC):
+    """Keep the state of a function up to date from reads and events."""
+
     async def async_added_to_hass(self) -> None:
         """Register for callbacks and fetch initial state."""
         await super().async_added_to_hass()
@@ -159,7 +190,7 @@ class GiraOneEntity(GiraAvailability, ABC):
             data = await self._api.get_function_values(self._function_data)
         except GiraApiClientError as err:
             _LOGGER.debug("Initial Gira state unavailable: %s", err)
-            self._retry_read()
+            self._config_entry.runtime_data.refresh.retry()
             return
         for point in data.get("values", []):
             self._update_state_from_dp_value(point["uid"], point.get("value"))
@@ -172,34 +203,3 @@ class GiraOneEntity(GiraAvailability, ABC):
         Returns True if the state changed.
         """
         raise NotImplementedError
-
-
-class GiraStateEntity(GiraOneEntity):
-    """Shared discovery for function-level state entities."""
-
-    @classmethod
-    def discover(cls, entry: GiraConfigEntry, platform: str) -> list[Self]:
-        """Build entities only for supported functions and usable datapoints."""
-        data = entry.runtime_data
-        entities = []
-        for function in data.ui_config.get("functions", []):
-            if (
-                GIRA_FUNCTION_TYPE_TO_HA_PLATFORM.get(function.get("functionType"))
-                != platform
-            ):
-                continue
-            entity = cls(
-                entry,
-                data.client,
-                function,
-                data.hub_device_id,
-                data.location_map.get(function["uid"]),
-            )
-            if entity.supported:
-                entities.append(entity)
-        return entities
-
-    @property
-    @abstractmethod
-    def supported(self) -> bool:
-        """Whether this function exposes the required datapoints."""

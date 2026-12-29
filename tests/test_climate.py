@@ -8,7 +8,12 @@ from homeassistant.components.climate import HVACAction, HVACMode
 from custom_components.gira_one.climate import GiraClimate
 
 
-def climate(parameters: list[dict] | None = None, *, on_off: bool = False) -> tuple:
+def climate(
+    parameters: list[dict] | None = None,
+    *,
+    on_off: bool = False,
+    omit: tuple[str, ...] = (),
+) -> tuple:
     """Build a controller; a Gira One heating controller has no OnOff point."""
     points = {
         "Current": False,
@@ -20,6 +25,8 @@ def climate(parameters: list[dict] | None = None, *, on_off: bool = False) -> tu
     }
     if on_off:
         points["OnOff"] = True
+    for name in omit:
+        del points[name]
     api = Mock(set_value=AsyncMock(return_value=True))
     entity = GiraClimate(
         Mock(entry_id="test-entry"),
@@ -115,3 +122,35 @@ class GiraClimateTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual((entity.min_temp, entity.max_temp), (7, 35))
                 self.assertIsNone(entity.target_temperature_step)
+
+    def test_mode_without_activity_points(self) -> None:
+        """A thermostat that reports neither heating nor cooling heats."""
+        entity, _ = climate(omit=("Heating", "Cooling"))
+        self.assertEqual(entity.hvac_modes, [HVACMode.HEAT])
+        entity._update_state_from_dp_value("Current", "20")
+        self.assertEqual(entity.hvac_mode, HVACMode.HEAT)
+        entity, _ = climate(omit=("Heating",))
+        self.assertEqual(entity.hvac_modes, [HVACMode.COOL])
+
+    async def test_temperature_together_with_a_mode(self) -> None:
+        """HA sends both in one call, which must also switch on."""
+        entity, api = climate(on_off=True)
+        entity._update_state_from_dp_value("OnOff", "0")
+        await entity.async_set_temperature(temperature=21, hvac_mode=HVACMode.HEAT)
+        await entity.async_set_temperature(temperature=22)
+        self.assertEqual(
+            [call.args for call in api.set_value.await_args_list],
+            [("OnOff", 1), ("Set-Point", 21), ("Set-Point", 22)],
+        )
+        self.assertEqual(entity.hvac_mode, HVACMode.HEAT)
+
+    def test_non_finite_values_are_ignored(self) -> None:
+        """HA refuses such temperatures, and they must not raise."""
+        entity, _ = climate(on_off=True)
+        for name in ("Current", "Set-Point"):
+            entity._update_state_from_dp_value(name, "21")
+        for name in ("Current", "Set-Point", "OnOff"):
+            for value in ("NaN", "inf", float("inf")):
+                self.assertFalse(entity._update_state_from_dp_value(name, value))
+        self.assertEqual(entity.native_current_temperature, 21)
+        self.assertEqual(entity.native_target_temperature, 21)

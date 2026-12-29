@@ -1,6 +1,5 @@
 """Platform for Gira One Light entities."""
 
-import logging
 import math
 from typing import Any
 
@@ -8,7 +7,6 @@ import homeassistant.util.color as color_util
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
     ATTR_RGB_COLOR,
     ATTR_RGBW_COLOR,
     ATTR_XY_COLOR,
@@ -18,7 +16,6 @@ from homeassistant.components.light import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .api import GiraApiClient
 from .const import (
     DP_BLUE,
     DP_BRIGHTNESS,
@@ -30,13 +27,10 @@ from .const import (
     DP_RED,
     DP_WHITE,
     FUNCTION_HUE_LIGHT,
-    GIRA_FUNCTION_TYPE_TO_HA_PLATFORM,
     LIGHT,
 )
 from .entity import GiraOneEntity
 from .runtime import GiraConfigEntry
-
-_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
@@ -45,76 +39,43 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Gira Light entities from a config entry."""
-    data = config_entry.runtime_data
-    api_client = data.client
-    ui_config = data.ui_config
-    location_map = data.location_map
-    hub_device_id = data.hub_device_id
-
-    entities = []
-    for function_data in ui_config.get("functions", []):
-        if (
-            GIRA_FUNCTION_TYPE_TO_HA_PLATFORM.get(function_data.get("functionType"))
-            == LIGHT
-        ):
-            suggested_area = location_map.get(function_data.get("uid"))
-            light_class = (
-                GiraHueLight
-                if function_data["functionType"] == FUNCTION_HUE_LIGHT
-                else GiraLight
-            )
-            entities.append(
-                light_class(
-                    config_entry,
-                    api_client,
-                    function_data,
-                    hub_device_id,
-                    suggested_area,
-                )
-            )
-            _LOGGER.info(
-                "Adding Gira Light: %s (UID: %s)",
-                function_data.get("displayName"),
-                function_data.get("uid"),
-            )
-    async_add_entities(entities)
+    async_add_entities(
+        GiraLight.discover(config_entry, LIGHT, {FUNCTION_HUE_LIGHT: GiraHueLight})
+    )
 
 
 class GiraLight(GiraOneEntity, LightEntity):
     """Representation of a Gira Light."""
 
-    def __init__(
-        self,
-        config_entry: GiraConfigEntry,
-        api_client: GiraApiClient,
-        function_data: dict[str, Any],
-        hub_device_id: str,
-        suggested_area: str | None = None,
-    ) -> None:
-        """Initialize the Gira Light."""
-        super().__init__(
-            config_entry, api_client, function_data, hub_device_id, suggested_area
-        )
-
-        # Light-specific attributes
-        self._attr_is_on = None
-        self._attr_brightness = None
-        self._attr_color_temp_kelvin = None
-        self._color_values: dict[str, int] = {}
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Offer only what the project lets us control."""
+        super().__init__(*args, **kwargs)
+        self._color_values: dict[str, float] = {}
         self._color_points = (DP_RED, DP_GREEN, DP_BLUE)
-        if self._has_dp(DP_WHITE):
+        if self._can_write_dp(DP_WHITE):
             self._color_points += (DP_WHITE,)
 
-        if all(self._has_dp(dp) for dp in self._color_points):
-            mode = ColorMode.RGBW if self._has_dp(DP_WHITE) else ColorMode.RGB
-        elif self._has_dp(DP_COLOR_TEMPERATURE):
+        has_brightness = self._can_write_dp(DP_BRIGHTNESS)
+        if all(self._can_write_dp(dp) for dp in self._color_points):
+            mode = ColorMode.RGBW if DP_WHITE in self._color_points else ColorMode.RGB
+        elif self._can_write_dp(DP_COLOR_TEMPERATURE):
+            # shortcut: HA always shows a slider here, even without a usable Brightness.
             mode = ColorMode.COLOR_TEMP
-        elif self._has_dp(DP_BRIGHTNESS):
+        elif has_brightness:
             mode = ColorMode.BRIGHTNESS
         else:
             mode = ColorMode.ONOFF
         self._attr_color_mode = mode
         self._attr_supported_color_modes = {mode}
+
+        # Without a Brightness point, the color points carry the brightness too.
+        self._dims_by_color = not has_brightness and mode in (
+            ColorMode.RGB,
+            ColorMode.RGBW,
+        )
+        self._color: tuple[int, ...] | None = None
+        self._requested: tuple[tuple[int, ...] | None, int | None] = (None, None)
+        self._sent: list[int] = []
 
     def _update_state_from_dp_value(self, dp_uid_updated: str, value: Any) -> bool:
         """Update internal state. Returns True if state changed."""
@@ -127,7 +88,7 @@ class GiraLight(GiraOneEntity, LightEntity):
                         if self._attr_is_on != is_on:
                             self._attr_is_on = is_on
                             changed = True
-                    elif dp_name == DP_BRIGHTNESS:
+                    elif dp_name == DP_BRIGHTNESS and not self._dims_by_color:
                         # Gira 0-100 -> HA 0-255
                         brightness = round(float(value) * 255 / 100)
                         if self._attr_brightness != brightness:
@@ -138,39 +99,66 @@ class GiraLight(GiraOneEntity, LightEntity):
                         if self._attr_color_temp_kelvin != color_temp:
                             self._attr_color_temp_kelvin = color_temp
                             changed = True
-                    elif dp_name in self._color_points:
+                    elif dp_name in self._color_points and self.color_mode in (
+                        ColorMode.RGB,
+                        ColorMode.RGBW,
+                    ):
                         percentage = float(value)
                         if not 0 <= percentage <= 100:
                             return False
-                        self._color_values[dp_name] = round(percentage * 255 / 100)
-                        if all(
-                            point in self._color_values for point in self._color_points
-                        ):
-                            color = tuple(
-                                self._color_values[point]
-                                for point in self._color_points
-                            )
-                            if (
-                                self.color_mode == ColorMode.RGBW
-                                and self.rgbw_color != color
-                            ):
-                                self._attr_rgbw_color = color
-                                changed = True
-                            elif (
-                                self.color_mode == ColorMode.RGB
-                                and self.rgb_color != color
-                            ):
-                                self._attr_rgb_color = color
-                                changed = True
-                except (ValueError, TypeError):
+                        self._color_values[dp_name] = percentage
+                        if len(self._color_values) == len(self._color_points):
+                            changed = self._update_color()
+                except (ValueError, TypeError, OverflowError):
                     return False
                 return changed
         return False
 
+    def _update_color(self) -> bool:
+        """Show the color points. Returns True if state changed."""
+        values = [self._color_values[point] for point in self._color_points]
+        if self._dims_by_color:
+            state = self._split_brightness(values)
+        else:
+            state = tuple(round(v * 255 / 100) for v in values), self._attr_brightness
+        if state == (self._color, self._attr_brightness):
+            return False
+        self._show_color(*state)
+        return True
+
+    def _split_brightness(
+        self, values: list[float]
+    ) -> tuple[tuple[int, ...] | None, int | None]:
+        """Return the full-scale color and the brightness the points stand for."""
+        peak = max(values)
+        if peak == 0:
+            # shortcut: points go dark one by one, so without a color sent by HA
+            # the last one's color stays; remember older ones if that ever matters.
+            return (
+                self._requested if self._sent else (self._color, self._attr_brightness)
+            )
+        # Whole percentages are too coarse to derive the color of a dimmed light.
+        if [round(v) for v in values] == self._sent:
+            return self._requested
+        return (
+            tuple(round(v * 255 / peak) for v in values),
+            max(1, round(peak * 255 / 100)),
+        )
+
+    def _show_color(
+        self, color: tuple[int, ...] | None, brightness: int | None
+    ) -> None:
+        self._color = color
+        self._attr_brightness = brightness
+        if self.color_mode == ColorMode.RGBW:
+            self._attr_rgbw_color = color
+        else:
+            self._attr_rgb_color = color
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
         payloads = []
-        has_brightness = ATTR_BRIGHTNESS in kwargs and self._has_dp(DP_BRIGHTNESS)
+        has_brightness = ATTR_BRIGHTNESS in kwargs and self._can_write_dp(DP_BRIGHTNESS)
 
         # Brightness
         if has_brightness:
@@ -181,7 +169,9 @@ class GiraLight(GiraOneEntity, LightEntity):
             )
 
         # Color Temperature
-        if ATTR_COLOR_TEMP_KELVIN in kwargs and self._has_dp(DP_COLOR_TEMPERATURE):
+        if ATTR_COLOR_TEMP_KELVIN in kwargs and self._can_write_dp(
+            DP_COLOR_TEMPERATURE
+        ):
             payloads.append(
                 {
                     "uid": self._get_dp_uid(DP_COLOR_TEMPERATURE),
@@ -191,30 +181,53 @@ class GiraLight(GiraOneEntity, LightEntity):
 
         # HA translates user-selected colors to the advertised native mode.
         color = kwargs.get(ATTR_RGBW_COLOR) or kwargs.get(ATTR_RGB_COLOR)
-        if color is None and ATTR_HS_COLOR in kwargs:
-            color = color_util.color_hs_to_RGB(*kwargs[ATTR_HS_COLOR])
-        if color is not None and self.color_mode in (ColorMode.RGB, ColorMode.RGBW):
-            payloads.extend(
-                {"uid": self._get_dp_uid(point), "value": round(component * 100 / 255)}
-                for point, component in zip(self._color_points, color, strict=False)
+        dims_by_color = self._dims_by_color and (color or ATTR_BRIGHTNESS in kwargs)
+        percentages: list[int] = []
+        if dims_by_color:
+            brightness = kwargs.get(ATTR_BRIGHTNESS) or self._attr_brightness or 255
+            white = (
+                (0, 0, 0, 255) if self.color_mode == ColorMode.RGBW else (255, 255, 255)
             )
+            color = color or self._color or white
+            peak = max(color) or 1
+            color = tuple(round(component * 255 / peak) for component in color)
+            level = max(1, brightness * 100 / 255)
+            percentages = [round(component * level / 255) for component in color]
+        elif color and self.color_mode in (ColorMode.RGB, ColorMode.RGBW):
+            percentages = [round(component * 100 / 255) for component in color]
+        payloads.extend(
+            {"uid": self._get_dp_uid(point), "value": value}
+            for point, value in zip(self._color_points, percentages, strict=False)
+        )
 
         # Brightness also switches on; an extra ON can recall switch-on brightness.
-        if (
-            self._has_dp(DP_ON_OFF)
-            and not has_brightness
-            and (not self._attr_is_on or not payloads)
-        ):
-            payloads.insert(0, {"uid": self._get_dp_uid(DP_ON_OFF), "value": 1})
+        await self._send_turn_on(payloads, not has_brightness and not self._attr_is_on)
 
+        if dims_by_color and any(percentages):
+            # Later events then match the request, whatever order they come in.
+            self._sent = percentages
+            self._color_values = dict(
+                zip(self._color_points, percentages, strict=False)
+            )
+            self._requested = (color, brightness)
+            self._show_color(color, brightness)
+            self.async_write_ha_state()
+
+    async def _send_turn_on(
+        self, payloads: list[dict[str, Any]], switch_on: bool
+    ) -> None:
+        """Send the values, with an ON if requested or if there is nothing else."""
+        if (switch_on or not payloads) and self._can_write_dp(DP_ON_OFF):
+            payloads.insert(0, {"uid": self._get_dp_uid(DP_ON_OFF), "value": 1})
         if payloads:
-            # Use the more efficient multi-value call if available
             await self._send_values(payloads)
+        else:
+            # Raises, because the point is missing or read-only.
+            await self._send_command(DP_ON_OFF, 1)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        if self._has_dp(DP_ON_OFF):
-            await self._send_command(DP_ON_OFF, 0)
+        await self._send_command(DP_ON_OFF, 0)
 
 
 class GiraHueLight(GiraLight):
@@ -295,7 +308,7 @@ class GiraHueLight(GiraLight):
         brightness = kwargs.get(ATTR_BRIGHTNESS)
         payloads = []
         requested: dict[str, Any] = {}
-        if brightness is not None and self._has_dp(DP_BRIGHTNESS):
+        if brightness is not None and self._can_write_dp(DP_BRIGHTNESS):
             requested["_last_brightness"] = max(1, brightness)
             payloads.append(
                 {
@@ -324,9 +337,7 @@ class GiraHueLight(GiraLight):
                     "value": x << 32 | y << 16 | level << 8 | 3,
                 }
             )
-        if not self._attr_is_on or not payloads:
-            payloads.insert(0, {"uid": self._get_dp_uid(DP_ON_OFF), "value": 1})
-        await self._send_values(payloads)
+        await self._send_turn_on(payloads, not self._attr_is_on)
         # Gira sends no event when the requested value is already stored.
         for name, value in requested.items():
             setattr(self, name, value)

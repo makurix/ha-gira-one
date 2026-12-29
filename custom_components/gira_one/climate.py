@@ -1,10 +1,10 @@
 """Platform for Gira One Climate entities."""
 
 import logging
-import math
 from typing import Any
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACAction,
@@ -19,7 +19,6 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .api import GiraApiClient
 from .const import (
     CLIMATE,
     DP_CURRENT_TEMP,
@@ -30,14 +29,13 @@ from .const import (
     DP_HVAC_ON_OFF,
     DP_HVAC_STATUS_MODE,
     DP_TARGET_TEMP,
-    GIRA_FUNCTION_TYPE_TO_HA_PLATFORM,
     GIRA_KNX_HVAC_MODE_COMFORT,
     GIRA_KNX_HVAC_MODE_ECONOMY,
     GIRA_KNX_HVAC_MODE_PROTECTION,
     GIRA_KNX_HVAC_MODE_STANDBY,
     PRESET_PROTECTION,
 )
-from .entity import GiraOneEntity
+from .entity import GiraOneEntity, finite_float
 from .runtime import GiraConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,34 +55,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Gira Climate entities from a config entry."""
-    data = config_entry.runtime_data
-    api_client = data.client
-    ui_config = data.ui_config
-    location_map = data.location_map
-    hub_device_id = data.hub_device_id
-
-    entities = []
-    for function_data in ui_config.get("functions", []):
-        if (
-            GIRA_FUNCTION_TYPE_TO_HA_PLATFORM.get(function_data.get("functionType"))
-            == CLIMATE
-        ):
-            suggested_area = location_map.get(function_data.get("uid"))
-            entities.append(
-                GiraClimate(
-                    config_entry,
-                    api_client,
-                    function_data,
-                    hub_device_id,
-                    suggested_area,
-                )
-            )
-            _LOGGER.info(
-                "Adding Gira Climate: %s (UID: %s)",
-                function_data.get("displayName"),
-                function_data.get("uid"),
-            )
-    async_add_entities(entities)
+    async_add_entities(GiraClimate.discover(config_entry, CLIMATE))
 
 
 class GiraClimate(GiraOneEntity, ClimateEntity):
@@ -94,18 +65,9 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_assumed_state = True
 
-    def __init__(
-        self,
-        config_entry: GiraConfigEntry,
-        api_client: GiraApiClient,
-        function_data: dict[str, Any],
-        hub_device_id: str,
-        suggested_area: str | None = None,
-    ) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the Gira Climate device."""
-        super().__init__(
-            config_entry, api_client, function_data, hub_device_id, suggested_area
-        )
+        super().__init__(*args, **kwargs)
 
         # Climate-specific attributes
         self._attr_native_current_temperature: float | None = None
@@ -154,30 +116,27 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
         for parameter in self._function_data.get("parameters") or []:
             if parameter.get("key") == key:
                 try:
-                    number = float(parameter.get("value"))
+                    return finite_float(parameter.get("value"))
                 except (TypeError, ValueError):
                     return None
-                return number if math.isfinite(number) else None
         return None
 
     @property
-    def _active_hvac_mode(self) -> HVACMode | None:
+    def _active_hvac_mode(self) -> HVACMode:
         """Return the mode Gira last reported, or the first one it supports."""
         if self._last_active_hvac_mode:
             return self._last_active_hvac_mode
-        if self._has_dp(DP_HVAC_HEATING_ACTIVE):
-            return HVACMode.HEAT
-        if self._has_dp(DP_HVAC_COOLING_ACTIVE):
+        if self._has_dp(DP_HVAC_COOLING_ACTIVE) and not self._has_dp(
+            DP_HVAC_HEATING_ACTIVE
+        ):
             return HVACMode.COOL
-        return None
+        return HVACMode.HEAT
 
     @property
     def hvac_modes(self) -> list[HVACMode]:
         """Offer only modes HA can set; Gira itself changes between heat and cool."""
-        modes = [HVACMode.OFF] if self._can_write_dp(DP_HVAC_ON_OFF) else []
-        if active := self._active_hvac_mode:
-            modes.append(active)
-        return modes
+        off = [HVACMode.OFF] if self._can_write_dp(DP_HVAC_ON_OFF) else []
+        return [*off, self._active_hvac_mode]
 
     def _update_state_from_dp_value(self, dp_uid_updated: str, value: Any) -> bool:
         """Update internal state. Returns True if state changed."""
@@ -189,9 +148,9 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
                         dp_name == DP_DOCUMENTED_CURRENT_TEMP
                         and not self._has_dp(DP_CURRENT_TEMP)
                     ):
-                        self._attr_native_current_temperature = float(value)
+                        self._attr_native_current_temperature = finite_float(value)
                     elif dp_name == DP_TARGET_TEMP:
-                        self._attr_native_target_temperature = float(value)
+                        self._attr_native_target_temperature = finite_float(value)
                     elif dp_name == DP_HVAC_ON_OFF:
                         self._is_on_dp_value = bool(int(value))
                     elif dp_name == DP_HVAC_STATUS_MODE:
@@ -201,7 +160,7 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
                     elif dp_name == DP_HVAC_COOLING_ACTIVE:
                         self._cooling_active_dp_value = bool(int(value))
                     changed = True
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, OverflowError):
                     _LOGGER.warning(
                         "Could not parse value '%s' for climate DP %s on entity %s",
                         value,
@@ -247,7 +206,9 @@ class GiraClimate(GiraOneEntity, ClimateEntity):
             self._attr_preset_mode = None
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        """Set new target temperature."""
+        """Set new target temperature, after the mode if one is given."""
+        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+            await self.async_set_hvac_mode(hvac_mode)
         if (temperature := kwargs.get(ATTR_TEMPERATURE)) is not None:
             _LOGGER.debug(
                 "Setting temperature for %s to %s", self._display_name, temperature

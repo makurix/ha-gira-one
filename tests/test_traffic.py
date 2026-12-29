@@ -164,7 +164,13 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
         )
         entry = Mock(entry_id="entry", runtime_data=runtime(refresh=self.refresh))
         temperature = GiraTemperatureSensor(
-            entry, self.client, cover("b"), "b-pos", "key", "suffix", "hub", None
+            entry,
+            self.client,
+            cover("b"),
+            "hub",
+            None,
+            point={"uid": "b-pos", "name": "Current"},
+            kind="key",
         )
         function = cover("a")
         for point in function["dataPoints"]:

@@ -1,16 +1,15 @@
 """Gira scene recall through the execution datapoint advertised by the channel."""
 
+from collections.abc import Iterable
 from typing import Any
 
 from homeassistant.components.scene import Scene
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .api import GiraApiClient, GiraApiClientError
-from .const import DOMAIN
-from .entity import GiraAvailability
+from .const import DOMAIN, SCENE
+from .entity import GiraFunctionEntity
 from .icons import SCENE_ICONS
 from .runtime import GiraConfigEntry
 
@@ -24,14 +23,20 @@ _RECALL_POINTS = {
 }
 
 
+def _is_scene(scene: Any) -> bool:
+    """Accept only scenes with a number that Gira can recall."""
+    if not isinstance(scene, dict):
+        return False
+    number = scene.get("number")
+    return type(number) is int and 0 <= number <= 64
+
+
 def _scene_names(function: dict[str, Any]) -> dict[int, str | None]:
     """Index scenes by their published number, also accepting legacy GPA parameters."""
     names = {}
     for scene in function.get("scenes") or []:
-        if not isinstance(scene, dict):
-            continue
-        number = scene.get("number")
-        if type(number) is int and 0 <= number <= 64:
+        if _is_scene(scene):
+            number = scene["number"]
             names.setdefault(number, scene.get("name") or f"Scene {number}")
     if names:
         return names
@@ -48,6 +53,30 @@ def _scene_names(function: dict[str, Any]) -> dict[int, str | None]:
     return names
 
 
+@callback
+def _remove_deleted_scenes(
+    hass: HomeAssistant,
+    entry: GiraConfigEntry,
+    function: dict[str, Any],
+    numbers: Iterable[int],
+) -> None:
+    """Remove entities of scenes missing from a completely readable scene list."""
+    scenes = function.get("scenes")
+    if not isinstance(scenes, list) or not scenes or not all(map(_is_scene, scenes)):
+        return
+    prefix = f"{function['uid']}_scene_"
+    current = {f"{prefix}{number}" for number in numbers}
+    registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if (
+            entity.domain == SCENE
+            and entity.platform == DOMAIN
+            and entity.unique_id.startswith(prefix)
+            and entity.unique_id not in current
+        ):
+            registry.async_remove(entity.entity_id)
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: GiraConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
@@ -60,72 +89,43 @@ async def async_setup_entry(
         )
         if not point:
             continue
-        uid = next(
-            (
-                dp.get("uid")
-                for dp in function.get("dataPoints", [])
-                if dp.get("name") == point and dp.get("canWrite")
-            ),
-            None,
-        )
-        if not uid:
+        if not any(
+            dp.get("name") == point and dp.get("canWrite") and dp.get("uid")
+            for dp in function.get("dataPoints", [])
+        ):
             continue
-        for number, name in _scene_names(function).items():
-            entities.append(
-                GiraScene(
-                    entry,
-                    data.client,
-                    function,
-                    uid,
-                    number,
-                    name,
-                    data.hub_device_id,
-                    data.location_map.get(function["uid"]),
-                )
+        names = _scene_names(function)
+        _remove_deleted_scenes(hass, entry, function, names)
+        entities.extend(
+            GiraScene(
+                entry,
+                data.client,
+                function,
+                data.hub_device_id,
+                data.location_map.get(function["uid"]),
+                point=point,
+                number=number,
+                name=name,
             )
+            for number, name in names.items()
+        )
     async_add_entities(entities)
 
 
-class GiraScene(GiraAvailability, Scene):
+class GiraScene(GiraFunctionEntity, Scene):
     """Recall one configured scene without subscribing to write-only datapoints."""
 
-    _attr_has_entity_name = True
-
-    def __init__(
-        self,
-        config_entry: GiraConfigEntry,
-        client: GiraApiClient,
-        function: dict,
-        point_uid: str,
-        number: int,
-        name: str | None,
-        hub_id: str,
-        area: str | None,
-    ) -> None:
+    def __init__(self, *args: Any, point: str, number: int, name: str | None) -> None:
         """Bind the recall to its function device and fixed scene number."""
-        self._config_entry = config_entry
-        self._api = client
-        self._point_uid = point_uid
+        super().__init__(*args)
+        self._point = point
         self._number = number
         self._attr_name = name
-        icon_id = function.get("iconID")
+        icon_id = self._function_data.get("iconID")
         if type(icon_id) is int and icon_id in SCENE_ICONS:
             self._attr_icon = SCENE_ICONS[icon_id]
-        self._attr_unique_id = f"{function['uid']}_scene_{number}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, function["uid"])},
-            name=function.get("displayName") or function["uid"],
-            model=function["functionType"],
-            manufacturer="Gira",
-            via_device_id=hub_id,
-            suggested_area=area,
-        )
+        self._attr_unique_id = f"{self._function_data['uid']}_scene_{number}"
 
     async def async_activate(self, **kwargs: Any) -> None:
         """Send exactly one recall and surface a rejected command to the caller."""
-        try:
-            accepted = await self._api.set_value(self._point_uid, self._number)
-        except GiraApiClientError as err:
-            raise HomeAssistantError(f"Gira scene recall failed: {err}") from err
-        if not accepted:
-            raise HomeAssistantError("Gira did not accept the scene recall")
+        await self._send_command(self._point, self._number)

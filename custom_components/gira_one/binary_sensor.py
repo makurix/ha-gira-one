@@ -6,7 +6,7 @@ from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entity import GiraStateEntity
+from .entity import GiraOneEntity
 from .runtime import GiraConfigEntry
 
 
@@ -17,7 +17,7 @@ async def async_setup_entry(
     async_add_entities(GiraBinaryStatus.discover(entry, "binary_sensor"))
 
 
-class GiraBinaryStatus(GiraStateEntity, BinarySensorEntity):
+class GiraBinaryStatus(GiraOneEntity, BinarySensorEntity):
     """Represent a generic binary value without guessing its physical meaning."""
 
     _attr_name = None
