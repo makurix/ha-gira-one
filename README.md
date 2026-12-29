@@ -11,6 +11,22 @@ It exposes lights, covers, and room thermostats as native Home Assistant entitie
 > [!IMPORTANT]
 > **Home Assistant must be reachable from the Gira One Server via an HTTPS URL.** The Gira One Server pushes state updates back to Home Assistant via HTTP callbacks and explicitly rejects non-HTTPS targets. Either an *internal* or an *external* URL works, as long as it uses `https://` and the Gira Server can reach it on the network. Setup shows the detected address and lets you enter an HTTPS callback base URL for this Gira server.
 
+> [!NOTE]
+> **Status:** This fork has no published release yet. Its changes are tested against a simulated Gira server only; the test on real devices is still pending. Until the first release, HACS installs the current state of the `main` branch.
+
+## What this fork improves
+
+This is a fork of [TheLuBu/ha-gira-one](https://github.com/TheLuBu/ha-gira-one), which added API v3 support to the original [tbsv/ha-gira-one](https://github.com/tbsv/ha-gira-one). On top of that, this version adds:
+
+- **Philips Hue lights** from the Gira project, with brightness, color and color temperature.
+- **Heating:** only modes that can actually be set, plus the temperature range and step from the Gira project.
+- **Lights and covers:** changing a color keeps the brightness, and covers no longer stay stuck in "opening" or "closing".
+- **Rooms and humidity:** every device gets its Gira room, and humidity readings get long-term statistics.
+- **Outages:** entities become unavailable while the server does not respond and return on their own.
+- **Server address:** can be changed without setting up the integration again.
+- **Fewer requests:** devices with several values are read in one request where the server supports it.
+- **More reliable states:** a value Gira has just reported is no longer overwritten by an older read, and failed reads at startup are repeated after ten seconds.
+
 ## API v3 compatibility
 
 - The API version is detected during initial configuration, integration setup/reload and removal. Existing config entries, client IDs and entity unique IDs are preserved.
@@ -100,6 +116,7 @@ and [GPA project interface, scene parameters](https://partner.gira.com/data3/GPA
 1. A **Gira One Server** accessible on your local network.
 2. A **user account** on the Gira One Server with permissions to control the target devices.
 3. **Home Assistant reachable via an HTTPS URL** that the Gira One Server can hit (internal or external — see important note above).
+4. **Home Assistant 2026.11 or newer.**
 
 ## Installation
 
@@ -166,7 +183,7 @@ The Gira One Server is currently being configured from the Gira project planner 
 
 **State changes from the Gira side don't show up in Home Assistant.**
 The Gira Server cannot reach Home Assistant on the callback URL. Verify:
-- Your external URL uses HTTPS with a certificate trusted by the Gira Server.
+- The Home Assistant URL that Gira uses (internal or external) uses HTTPS with a certificate trusted by the Gira Server.
 - Port forwarding / reverse proxy passes through to Home Assistant.
 - No firewall rule is blocking outbound HTTPS from the Gira Server to Home Assistant.
 
@@ -176,9 +193,6 @@ A changed password alone keeps the existing token valid. If the user was renamed
 ## Support & Contribution
 
 This is a community-developed integration and is **not officially supported by Gira**.
-
-This is a fork of [tbsv/ha-gira-one](https://github.com/tbsv/ha-gira-one) that builds on the API v3 work in
-[TheLuBu/ha-gira-one](https://github.com/TheLuBu/ha-gira-one).
 
 If you encounter bugs or have feature requests, please open an issue on GitHub. Pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
