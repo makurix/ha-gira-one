@@ -100,6 +100,7 @@ class GiraCover(GiraOneEntity, CoverEntity):
         self._attr_is_moving: bool = False
         self._attr_is_opening: bool = False
         self._attr_is_closing: bool = False
+        self._moving_position: int | None = None
 
         if self._can_write_dp(DP_SLAT_POSITION):
             self._attr_device_class = CoverDeviceClass.BLIND
@@ -135,6 +136,19 @@ class GiraCover(GiraOneEntity, CoverEntity):
                 features |= CoverEntityFeature.STOP_TILT
         self._attr_supported_features = features
 
+    def _show_direction(self, opening: bool, closing: bool) -> None:
+        """Show a direction if Movement can report the end of the motion."""
+        if self._has_dp(DP_MOVEMENT):
+            self._attr_is_opening = opening
+            self._attr_is_closing = closing
+
+    @staticmethod
+    def _to_ha_position(value: Any) -> int:
+        """Invert Gira (0=open, 100=closed) to HA (100=open, 0=closed)."""
+        percentage = float(value)
+        # Just short of the end is not closed.
+        return 100 - (99 if 99 < percentage < 100 else round(percentage))
+
     async def _fetch_initial_state(self) -> None:
         """Fetch the initial state of the cover."""
         try:
@@ -156,16 +170,23 @@ class GiraCover(GiraOneEntity, CoverEntity):
             if dp_info["uid"] == dp_uid_updated:
                 try:
                     if dp_name == DP_POSITION:
-                        # Invert: Gira (0=open, 100=closed) to HA (100=open, 0=closed)
-                        gira_position = int(float(value))
-                        ha_position = 100 - gira_position
+                        ha_position = self._to_ha_position(value)
                         if self._attr_current_cover_position != ha_position:
                             self._attr_current_cover_position = ha_position
                             changed = True
+                        # Two reports are needed: the shown position may only be
+                        # the requested one.
+                        if self._attr_is_moving and not (
+                            self._attr_is_opening or self._attr_is_closing
+                        ):
+                            previous = self._moving_position
+                            self._moving_position = ha_position
+                            if previous not in (None, ha_position):
+                                self._attr_is_opening = ha_position > previous
+                                self._attr_is_closing = ha_position < previous
+                                changed = True
                     elif dp_name == DP_SLAT_POSITION:
-                        # Invert: Gira (0=open, 100=closed) to HA (100=open, 0=closed)
-                        gira_tilt_position = int(float(value))
-                        ha_tilt_position = 100 - gira_tilt_position
+                        ha_tilt_position = self._to_ha_position(value)
                         if self._attr_current_cover_tilt_position != ha_tilt_position:
                             self._attr_current_cover_tilt_position = ha_tilt_position
                             changed = True
@@ -173,11 +194,15 @@ class GiraCover(GiraOneEntity, CoverEntity):
                         is_moving_now = bool(int(value))
                         if self._attr_is_moving != is_moving_now:
                             self._attr_is_moving = is_moving_now
+                            self._moving_position = None
                             changed = True
-                            # Reset if moving is done
-                            if not is_moving_now:
-                                self._attr_is_opening = False
-                                self._attr_is_closing = False
+                        # Reset if moving is done or never started
+                        if not is_moving_now and (
+                            self._attr_is_opening or self._attr_is_closing
+                        ):
+                            self._attr_is_opening = False
+                            self._attr_is_closing = False
+                            changed = True
 
                 except (ValueError, TypeError):
                     _LOGGER.warning(
@@ -192,6 +217,12 @@ class GiraCover(GiraOneEntity, CoverEntity):
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
         _LOGGER.debug("Opening cover %s", self._display_name)
+        # No Movement event can be expected for a cover that is already open.
+        opening = (
+            self.current_cover_position != 100
+            or self._attr_is_opening
+            or self._attr_is_closing
+        )
         if self._can_write_dp(DP_UP_DOWN):
             await self._send_command(DP_UP_DOWN, 0)
         else:
@@ -199,14 +230,18 @@ class GiraCover(GiraOneEntity, CoverEntity):
             await self.async_set_cover_position(position=100)
 
         # Optimistic update
-        self._attr_is_moving = True
-        self._attr_is_opening = True
-        self._attr_is_closing = False
+        self._show_direction(opening=opening, closing=False)
         self.async_write_ha_state()
 
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
         _LOGGER.debug("Closing cover %s", self._display_name)
+        # No Movement event can be expected for a cover that is already closed.
+        closing = (
+            self.current_cover_position != 0
+            or self._attr_is_opening
+            or self._attr_is_closing
+        )
         if self._can_write_dp(DP_UP_DOWN):
             await self._send_command(DP_UP_DOWN, 1)
         else:
@@ -214,9 +249,7 @@ class GiraCover(GiraOneEntity, CoverEntity):
             await self.async_set_cover_position(position=0)
 
         # Optimistic update
-        self._attr_is_moving = True
-        self._attr_is_opening = False
-        self._attr_is_closing = True
+        self._show_direction(opening=False, closing=closing)
         self.async_write_ha_state()
 
     async def async_stop_cover(self, **kwargs: Any) -> None:
@@ -243,8 +276,12 @@ class GiraCover(GiraOneEntity, CoverEntity):
         await self._send_command(DP_POSITION, gira_position)
 
         # Optimistic update
+        position = self.current_cover_position
+        if position not in (None, ha_position):
+            self._show_direction(
+                opening=ha_position > position, closing=ha_position < position
+            )
         self._attr_current_cover_position = ha_position
-        self._attr_is_moving = True
         self.async_write_ha_state()
 
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
@@ -263,6 +300,8 @@ class GiraCover(GiraOneEntity, CoverEntity):
 
         # Optimistic update
         self._attr_is_moving = False
+        self._attr_is_opening = False
+        self._attr_is_closing = False
         self.async_write_ha_state()
 
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
@@ -280,5 +319,4 @@ class GiraCover(GiraOneEntity, CoverEntity):
 
         # Optimistic update
         self._attr_current_cover_tilt_position = ha_tilt_position
-        self._attr_is_moving = True
         self.async_write_ha_state()

@@ -3,6 +3,9 @@
 import unittest
 from unittest.mock import AsyncMock, Mock
 
+from homeassistant.exceptions import HomeAssistantError
+
+from custom_components.gira_one.api import GiraApiConnectionError
 from custom_components.gira_one.light import GiraLight
 
 
@@ -55,6 +58,38 @@ class GiraLightTests(unittest.IsolatedAsyncioTestCase):
                     self.api.set_multiple_values.assert_awaited_once_with(
                         [{"uid": "brightness", "value": percentage}]
                     )
+
+    async def test_lowest_brightness_does_not_switch_off(self) -> None:
+        """HA brightness 1 rounds to 0 %, which would turn the light off."""
+        await self.light.async_turn_on(brightness=1)
+        self.api.set_multiple_values.assert_awaited_once_with(
+            [{"uid": "brightness", "value": 1}]
+        )
+
+    async def test_color_temperature_switches_on_only_when_needed(self) -> None:
+        """An extra ON would send a lit dimmer to 100 %."""
+        self.light._data_points["Color-Temperature"] = {"uid": "temperature"}
+        on = {"uid": "onoff", "value": 1}
+        temperature = {"uid": "temperature", "value": 3000}
+        for state, expected in (
+            (True, [temperature]),
+            (False, [on, temperature]),
+            (None, [on, temperature]),
+        ):
+            with self.subTest(state=state):
+                self.light._attr_is_on = state
+                self.api.set_multiple_values.reset_mock()
+                await self.light.async_turn_on(color_temp_kelvin=3000)
+                self.api.set_multiple_values.assert_awaited_once_with(expected)
+
+    async def test_rejected_turn_on_raises(self) -> None:
+        """HA must see refused and undeliverable commands."""
+        self.api.set_multiple_values.return_value = False
+        with self.assertRaisesRegex(HomeAssistantError, "rejected"):
+            await self.light.async_turn_on(brightness=64)
+        self.api.set_multiple_values.side_effect = GiraApiConnectionError("unreachable")
+        with self.assertRaisesRegex(HomeAssistantError, "unreachable"):
+            await self.light.async_turn_on(brightness=64)
 
     async def test_brightness_only_switch_on_waits_for_hardware_feedback(self) -> None:
         """Replay the observed feedback; commands must not invent an ON state."""

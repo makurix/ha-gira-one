@@ -102,6 +102,15 @@ class GiraOneEntity(Entity, ABC):
         if not accepted:
             raise HomeAssistantError(f"Gira rejected command {dp_name}")
 
+    async def _send_values(self, payloads: list[dict[str, Any]]) -> None:
+        """Helper to send several data point values in one request."""
+        try:
+            accepted = await self._api.set_multiple_values(payloads)
+        except GiraApiClientError as err:
+            raise HomeAssistantError(f"Gira command failed: {err}") from err
+        if not accepted:
+            raise HomeAssistantError("Gira rejected command")
+
     async def async_added_to_hass(self) -> None:
         """Register for callbacks and fetch initial state."""
         self.async_on_remove(

@@ -224,13 +224,19 @@ class ChannelTests(unittest.IsolatedAsyncioTestCase):
                     )
                     color = (255, 0, 128, 51) if white else (255, 0, 128)
                     await entity.async_turn_on(**{attr: color})
-                    updates = [{"uid": entity._get_dp_uid("OnOff"), "value": 1}]
+                    on_off = {"uid": entity._get_dp_uid("OnOff"), "value": 1}
+                    updates = []
                     for name, component in zip(names, color, strict=True):
                         uid = entity._get_dp_uid(name)
                         percent = round(component * 100 / 255)
                         updates.append({"uid": uid, "value": percent})
                         entity._update_state_from_dp_value(uid, str(percent))
-                    self.api.set_multiple_values.assert_awaited_once_with(updates)
+                    self.api.set_multiple_values.assert_awaited_once_with(
+                        [on_off, *updates]
+                    )
+                    entity._update_state_from_dp_value(on_off["uid"], "1")
+                    await entity.async_turn_on(**{attr: color})
+                    self.api.set_multiple_values.assert_awaited_with(updates)
                     self.assertEqual(getattr(entity, attr), color)
                     entity._update_state_from_dp_value(entity._get_dp_uid("Blue"), "0")
                     self.assertEqual(getattr(entity, attr)[2], 0)

@@ -5,7 +5,9 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 from homeassistant.components.light import ColorMode
+from homeassistant.exceptions import HomeAssistantError
 
+from custom_components.gira_one.api import GiraApiConnectionError
 from custom_components.gira_one.const import (
     FUNCTION_HUE_LIGHT,
     GIRA_FUNCTION_TYPE_TO_HA_PLATFORM,
@@ -179,9 +181,19 @@ class GiraHueLightTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.light.color_mode, ColorMode.COLOR_TEMP)
 
-        self.api.set_multiple_values.return_value = False
-        await self.turn_on(xy_color=(0.15, 0.06))
-        self.assertEqual(self.light.color_mode, ColorMode.COLOR_TEMP)
+        for failure in (
+            {"return_value": False},
+            {"side_effect": GiraApiConnectionError("unreachable")},
+        ):
+            self.api.set_multiple_values.configure_mock(**failure)
+            with self.assertRaises(HomeAssistantError):
+                await self.turn_on(xy_color=(0.15, 0.06))
+            self.assertEqual(self.light.color_mode, ColorMode.COLOR_TEMP)
+
+    async def test_unusable_attribute_never_sends_an_empty_list(self) -> None:
+        """A lit lamp still gets a plain ON if nothing else can be sent."""
+        self.light._update_state_from_dp_value("OnOff", "1")
+        self.assertEqual(await self.turn_on(transition=2), {"OnOff": 1})
 
 
 if __name__ == "__main__":
