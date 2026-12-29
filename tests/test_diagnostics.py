@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from custom_components.gira_one.const import DOMAIN
 from custom_components.gira_one.diagnostics import async_get_config_entry_diagnostics
+from tests import runtime
 
 
 class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
@@ -19,8 +19,8 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         kind = "de.gira.schema.functions.Switch"
         camera = "de.gira.schema.functions.Camera2"
         last = datetime(2026, 11, 17, tzinfo=UTC)
-        data = {
-            "ui_config": {
+        data = runtime(
+            ui_config={
                 "functions": [
                     {"functionType": kind, "parameters": [marker], "uid": marker},
                     {"functionType": camera},
@@ -28,13 +28,15 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 ],
                 "locations": [marker],
             },
-            "api_client": SimpleNamespace(
-                api_version="v3", last_success=last, token=marker
-            ),
-            "hub_device_id": marker,
-        }
-        hass = Mock(data={DOMAIN: {"entry": data}})
-        entry = Mock(entry_id="entry", data={"host": marker, "password": marker})
+            client=SimpleNamespace(api_version="v3", last_success=last, token=marker),
+            hub_device_id=marker,
+        )
+        hass = Mock()
+        entry = Mock(
+            entry_id="entry",
+            data={"host": marker, "password": marker},
+            runtime_data=data,
+        )
         hub = Mock(model="Gira One Server", sw_version="4.0", name=marker)
         with patch("custom_components.gira_one.diagnostics.dr.async_get") as registry:
             registry.return_value.async_get.return_value = hub
@@ -45,7 +47,7 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["last_successful_request"], last.isoformat())
         self.assertEqual(report["server_model"], "Gira One Server")
         self.assertEqual(report["api_version"], "v3")
-        hass.data.clear()
+        del entry.runtime_data
         self.assertTrue(
             all(
                 value is None

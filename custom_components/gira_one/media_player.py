@@ -7,11 +7,11 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
     MediaPlayerState,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .entity import GiraStateEntity
+from .runtime import GiraConfigEntry
 
 _CHANNELS = {
     "de.gira.schema.functions.Audio": {
@@ -39,10 +39,10 @@ _ATTRIBUTES = {
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: GiraConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     """Add players with a supported channel and its required points."""
-    async_add_entities(GiraAudio.discover(hass, entry, "media_player"))
+    async_add_entities(GiraAudio.discover(entry, "media_player"))
 
 
 class GiraAudio(GiraStateEntity, MediaPlayerEntity):

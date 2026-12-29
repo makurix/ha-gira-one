@@ -3,22 +3,16 @@
 from typing import Any
 
 from homeassistant.components.scene import Scene
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import GiraApiClient, GiraApiClientError
-from .const import (
-    DATA_API_CLIENT,
-    DATA_HUB_DEVICE_ID,
-    DATA_LOCATION_MAP,
-    DATA_UI_CONFIG,
-    DOMAIN,
-)
+from .const import DOMAIN
 from .entity import GiraAvailability
 from .icons import SCENE_ICONS
+from .runtime import GiraConfigEntry
 
 _RECALL_POINTS = {
     (
@@ -55,12 +49,12 @@ def _scene_names(function: dict[str, Any]) -> dict[int, str | None]:
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: GiraConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     """Discover only scenes with an identified number and a writable recall point."""
-    data = hass.data[DOMAIN][entry.entry_id]
+    data = entry.runtime_data
     entities = []
-    for function in data[DATA_UI_CONFIG].get("functions", []):
+    for function in data.ui_config.get("functions", []):
         point = _RECALL_POINTS.get(
             (function.get("functionType"), function.get("channelType"))
         )
@@ -80,13 +74,13 @@ async def async_setup_entry(
             entities.append(
                 GiraScene(
                     entry,
-                    data[DATA_API_CLIENT],
+                    data.client,
                     function,
                     uid,
                     number,
                     name,
-                    data[DATA_HUB_DEVICE_ID],
-                    data[DATA_LOCATION_MAP].get(function["uid"]),
+                    data.hub_device_id,
+                    data.location_map.get(function["uid"]),
                 )
             )
     async_add_entities(entities)
@@ -99,7 +93,7 @@ class GiraScene(GiraAvailability, Scene):
 
     def __init__(
         self,
-        config_entry: ConfigEntry,
+        config_entry: GiraConfigEntry,
         client: GiraApiClient,
         function: dict,
         point_uid: str,
@@ -109,7 +103,7 @@ class GiraScene(GiraAvailability, Scene):
         area: str | None,
     ) -> None:
         """Bind the recall to its function device and fixed scene number."""
-        self._config_entry_id = config_entry.entry_id
+        self._config_entry = config_entry
         self._api = client
         self._point_uid = point_uid
         self._number = number

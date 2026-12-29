@@ -18,12 +18,9 @@ from custom_components.gira_one import (
 )
 from custom_components.gira_one.api import GiraApiConnectionError, GiraApiRequestError
 from custom_components.gira_one.const import (
-    DATA_API_CLIENT,
-    DATA_HUB_DEVICE_ID,
-    DATA_LOCATION_MAP,
-    DATA_UI_CONFIG,
     DOMAIN,
 )
+from tests import runtime
 
 # Datatypes are part of the channel definition. uiconfig exposes names and flags.
 _ON_OFF = {"OnOff": "RWE"}
@@ -81,14 +78,12 @@ class ChannelTests(unittest.IsolatedAsyncioTestCase):
     async def discover(self, functions: list[dict]) -> dict:
         """Collect entities by stable UID from all configured platforms."""
         self.api = Mock(set_value=AsyncMock(), set_multiple_values=AsyncMock())
-        data = {
-            DATA_API_CLIENT: self.api,
-            DATA_UI_CONFIG: {"functions": functions},
-            DATA_HUB_DEVICE_ID: "hub",
-            DATA_LOCATION_MAP: {},
-        }
-        hass = Mock(data={DOMAIN: {"entry": data}})
-        entry = Mock(entry_id="entry", domain=DOMAIN)
+        hass = Mock()
+        entry = Mock(
+            entry_id="entry",
+            domain=DOMAIN,
+            runtime_data=runtime(client=self.api, ui_config={"functions": functions}),
+        )
         found = {}
         for platform in (button, switch, cover, light, climate, sensor, scene):
             add = Mock()

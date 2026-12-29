@@ -11,28 +11,24 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from . import SIGNAL_DATA_UPDATE
 from .api import GiraApiClient, GiraApiClientError
 from .const import (
     CLIMATE,
-    DATA_API_CLIENT,
-    DATA_HUB_DEVICE_ID,
-    DATA_LOCATION_MAP,
-    DATA_UI_CONFIG,
     DOMAIN,
     DP_CURRENT_TEMP,
     DP_DOCUMENTED_CURRENT_TEMP,
     DP_TARGET_TEMP,
     GIRA_FUNCTION_TYPE_TO_HA_PLATFORM,
+    SIGNAL_DATA_UPDATE,
 )
 from .entity import GiraAvailability, GiraStateEntity
+from .runtime import GiraConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,18 +42,18 @@ _TEMP_SENSOR_TYPES: dict[str, tuple[str, str]] = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: GiraConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Gira One sensor entities from a config entry."""
-    entry_data = hass.data[DOMAIN][config_entry.entry_id]
-    api_client: GiraApiClient = entry_data[DATA_API_CLIENT]
-    ui_config: dict[str, Any] = entry_data[DATA_UI_CONFIG]
-    location_map: dict[str, str] = entry_data.get(DATA_LOCATION_MAP, {})
-    hub_device_id: str = entry_data[DATA_HUB_DEVICE_ID]
+    data = config_entry.runtime_data
+    api_client = data.client
+    ui_config = data.ui_config
+    location_map = data.location_map
+    hub_device_id = data.hub_device_id
 
     entities: list[SensorEntity] = list(
-        GiraFloatStatus.discover(hass, config_entry, "sensor")
+        GiraFloatStatus.discover(config_entry, "sensor")
     )
     for function_data in ui_config.get("functions", []):
         if (
@@ -107,7 +103,7 @@ class GiraTemperatureSensor(GiraAvailability, SensorEntity):
 
     def __init__(
         self,
-        config_entry: ConfigEntry,
+        config_entry: GiraConfigEntry,
         api_client: GiraApiClient,
         function_data: dict[str, Any],
         dp_uid: str,
@@ -117,7 +113,7 @@ class GiraTemperatureSensor(GiraAvailability, SensorEntity):
         suggested_area: str | None,
     ) -> None:
         """Initialize the temperature sensor."""
-        self._config_entry_id = config_entry.entry_id
+        self._config_entry = config_entry
         self._api = api_client
         self._function_uid = function_data["uid"]
         self._dp_uid = dp_uid
@@ -141,7 +137,7 @@ class GiraTemperatureSensor(GiraAvailability, SensorEntity):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                f"{SIGNAL_DATA_UPDATE}_{self._config_entry_id}",
+                f"{SIGNAL_DATA_UPDATE}_{self._config_entry.entry_id}",
                 self._handle_value_update,
             )
         )

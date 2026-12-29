@@ -16,8 +16,6 @@ from homeassistant.helpers import floor_registry as fr
 from homeassistant.helpers import label_registry as lr
 
 from custom_components.gira_one import (
-    _async_assign_missing_areas,
-    _build_location_map,
     binary_sensor,
     button,
     climate,
@@ -29,12 +27,13 @@ from custom_components.gira_one import (
     switch,
 )
 from custom_components.gira_one.const import (
-    DATA_API_CLIENT,
-    DATA_HUB_DEVICE_ID,
-    DATA_LOCATION_MAP,
-    DATA_UI_CONFIG,
     DOMAIN,
 )
+from custom_components.gira_one.devices import (
+    async_assign_missing_areas,
+    build_location_map,
+)
+from tests import runtime
 
 
 def function(
@@ -60,16 +59,13 @@ def function(
 
 async def entities(platform: object, item: dict) -> list:
     """Run the discovery of one platform."""
-    data = {
-        DATA_API_CLIENT: Mock(),
-        DATA_UI_CONFIG: {"functions": [item]},
-        DATA_HUB_DEVICE_ID: "hub",
-        DATA_LOCATION_MAP: {item["uid"]: "Kitchen"},
-    }
+    data = runtime(
+        ui_config={"functions": [item]}, location_map={item["uid"]: "Kitchen"}
+    )
     add = Mock()
     await platform.async_setup_entry(
-        Mock(data={DOMAIN: {"entry": data}}),
-        Mock(entry_id="entry", domain=DOMAIN),
+        Mock(),
+        Mock(entry_id="entry", domain=DOMAIN, runtime_data=data),
         add,
     )
     return list(add.call_args.args[0])
@@ -105,7 +101,7 @@ class AreaTests(unittest.IsolatedAsyncioTestCase):
     def test_unnamed_location_creates_no_room(self) -> None:
         """A missing name must not turn into an area called Unknown."""
         self.assertEqual(
-            _build_location_map(
+            build_location_map(
                 [
                     {
                         "functions": ["a"],
@@ -162,8 +158,8 @@ class AreaTests(unittest.IsolatedAsyncioTestCase):
             area_id = registry.async_get(devices[uid]).area_id
             return ar.async_get(hass).async_get_area(area_id).name if area_id else None
 
-        _async_assign_missing_areas(hass, entry, {})
-        _async_assign_missing_areas(
+        async_assign_missing_areas(hass, entry, {})
+        async_assign_missing_areas(
             hass, entry, dict.fromkeys(("empty", "chosen", "entity"), "Kitchen")
         )
         self.assertEqual(
@@ -171,7 +167,7 @@ class AreaTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(entry.data["host"], "gira")
         registry.async_update_device(devices["empty"], area_id=None)
-        _async_assign_missing_areas(hass, entry, {"empty": "Kitchen"})
+        async_assign_missing_areas(hass, entry, {"empty": "Kitchen"})
         self.assertIsNone(area("empty"))
 
 

@@ -3,27 +3,21 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientSession, TCPConnector, web
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.gira_one import (
+from custom_components.gira_one import button
+from custom_components.gira_one.api import GiraApiAuthError, GiraApiClient
+from custom_components.gira_one.callbacks import (
     GiraServiceCallbackView,
     GiraValueCallbackView,
-    button,
-)
-from custom_components.gira_one.api import GiraApiAuthError, GiraApiClient
-from custom_components.gira_one.const import (
-    DATA_API_CLIENT,
-    DATA_HUB_DEVICE_ID,
-    DATA_LOCATION_MAP,
-    DATA_UI_CONFIG,
-    DOMAIN,
 )
 from dev.mock_gira import PASSWORD, TOKEN, USERNAME, GiraSimulator
 from dev.tls import create_tls_context
+from tests import runtime
 
 
 class GiraBaselineTests(unittest.IsolatedAsyncioTestCase):
@@ -55,6 +49,12 @@ class GiraBaselineTests(unittest.IsolatedAsyncioTestCase):
             return_value=self.session,
         ):
             self.client = GiraApiClient(f"{host}:{port}", USERNAME, PASSWORD, self.hass)
+        self.entry = Mock(
+            entry_id="test-entry", runtime_data=runtime(client=self.client)
+        )
+        self.hass.config_entries = Mock(
+            async_get_entry={"test-entry": self.entry}.get, async_reload=AsyncMock()
+        )
 
     def test_simulator_defaults_to_v3(self) -> None:
         """An unconfigured simulator advertises firmware 4."""
@@ -83,15 +83,8 @@ class GiraBaselineTests(unittest.IsolatedAsyncioTestCase):
         """One press results in exactly one PUT even if the hub rejects the request."""
         await self.client.check_api_availability()
         await self.client.register_client("urn:homeassistant:test")
-        entry = Mock(entry_id="entry")
-        self.hass.data[DOMAIN] = {
-            "entry": {
-                DATA_API_CLIENT: self.client,
-                DATA_UI_CONFIG: await self.client.get_ui_config(),
-                DATA_HUB_DEVICE_ID: "hub",
-                DATA_LOCATION_MAP: {},
-            }
-        }
+        entry = self.entry
+        entry.runtime_data.ui_config = await self.client.get_ui_config()
         add = Mock()
         await button.async_setup_entry(self.hass, entry, add)
         [entity] = add.call_args.args[0]
@@ -119,13 +112,15 @@ class GiraBaselineTests(unittest.IsolatedAsyncioTestCase):
         """A real HA view authenticates and dispatches every event in a batch."""
         url = await self.callback_url()
         events = [{"uid": "aaab", "value": "1"}, {"uid": "aaac", "value": "0"}]
-        with patch("custom_components.gira_one.async_dispatcher_send") as dispatch:
+        with patch(
+            "custom_components.gira_one.runtime.async_dispatcher_send"
+        ) as dispatch:
             async with self.session.post(
                 url, json={"token": TOKEN, "events": events}
             ) as response:
                 self.assertEqual(response.status, 200)
             self.assertEqual(dispatch.call_count, 2)
-            refresh = self.hass.data[DOMAIN]["test-entry"]["refresh"]
+            refresh = self.entry.runtime_data.refresh
             self.assertIs(refresh.delivered, True)
             refresh.delivered = False
             async with self.session.post(
@@ -145,9 +140,6 @@ class GiraBaselineTests(unittest.IsolatedAsyncioTestCase):
     async def callback_url(self) -> str:
         """Expose the integration's actual callback view on a temporary port."""
         self.client.set_credentials(TOKEN, "urn:homeassistant:test")
-        self.hass.data[DOMAIN] = {
-            "test-entry": {DATA_API_CLIENT: self.client, "refresh": Mock()}
-        }
         app = web.Application()
         view = GiraValueCallbackView(self.hass, "test-entry")
         app.router.add_post(

@@ -10,25 +10,27 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.exceptions import ConfigEntryNotReady
 
 import tests.test_baseline as baseline
-from custom_components.gira_one import (
-    GiraServiceCallbackView,
-    GiraValueCallbackView,
-    _async_cleanup_stale_devices,
-    _async_refresh_states,
-    _ConfigChange,
-    _fetch_ui_config,
-    _StateRefresh,
-    async_setup_entry,
-)
+from custom_components.gira_one import _fetch_ui_config, async_setup_entry
 from custom_components.gira_one.api import (
     GiraApiAuthError,
     GiraApiConnectionError,
     GiraApiRequestError,
 )
-from custom_components.gira_one.const import DATA_API_CLIENT, DATA_UI_CONFIG, DOMAIN
+from custom_components.gira_one.callbacks import (
+    GiraServiceCallbackView,
+    GiraValueCallbackView,
+)
+from custom_components.gira_one.const import DOMAIN
+from custom_components.gira_one.devices import async_cleanup_stale_devices
 from custom_components.gira_one.light import GiraLight
+from custom_components.gira_one.runtime import (
+    ConfigChange,
+    StateRefresh,
+    async_refresh_states,
+)
 from custom_components.gira_one.switch import GiraSwitch
 from dev.mock_gira import TOKEN
+from tests import runtime
 
 
 class GiraV3Tests(baseline.GiraBaselineTests):
@@ -139,7 +141,9 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         ):
             with (
                 self.subTest(payload=payload),
-                patch("custom_components.gira_one.async_dispatcher_send") as dispatch,
+                patch(
+                    "custom_components.gira_one.runtime.async_dispatcher_send"
+                ) as dispatch,
             ):
                 async with self.session.post(url, json=payload) as response:
                     self.assertEqual(response.status, status)
@@ -157,22 +161,25 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             (GiraValueCallbackView, [{"uid": "aaab", "value": "0"}]),
         ):
             entry_id = "reporting"
-            refresh = _StateRefresh(self.hass, entry_id, self.client)
+            refresh = StateRefresh(
+                self.hass, entry_id, self.client, config["functions"]
+            )
             other_refresh = Mock()
-            self.hass.data[DOMAIN] = {
-                entry_id: {
-                    DATA_API_CLIENT: self.client,
-                    DATA_UI_CONFIG: config,
-                    "refresh": refresh,
-                },
-                "other": {"refresh": other_refresh},
+            entries = {
+                entry_id: runtime(client=self.client, refresh=refresh),
+                "other": runtime(refresh=other_refresh),
             }
+            self.hass.config_entries.async_get_entry = lambda key, known=entries: Mock(
+                runtime_data=known[key]
+            )
             view = view_type(self.hass, entry_id)
             request = Mock(json=AsyncMock())
             self.simulator.requests.clear()
             with (
                 self.subTest(view=view_type),
-                patch("custom_components.gira_one.async_dispatcher_send") as dispatch,
+                patch(
+                    "custom_components.gira_one.runtime.async_dispatcher_send"
+                ) as dispatch,
             ):
                 for fields in (
                     {},
@@ -219,10 +226,10 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         await self.client.register_client("urn:homeassistant:test")
         url = await self.callback_url()
         config = await self.client.get_ui_config()
-        refresh = _StateRefresh(self.hass, "test-entry", self.client)
-        self.hass.data[DOMAIN]["test-entry"].update(
-            {DATA_UI_CONFIG: config, "refresh": refresh}
+        refresh = StateRefresh(
+            self.hass, "test-entry", self.client, config["functions"]
         )
+        self.entry.runtime_data.refresh = refresh
         switch = GiraSwitch(
             Mock(entry_id="test-entry"), self.client, config["functions"][0], "hub"
         )
@@ -251,11 +258,11 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         await self.client.register_client("urn:homeassistant:test")
         service_url = (await self.callback_url()).rsplit("/", 1)[0] + "/service"
         config = await self.client.get_ui_config()
-        refresh = _StateRefresh(self.hass, "test-entry", self.client)
-        changes = Mock()
-        self.hass.data[DOMAIN]["test-entry"].update(
-            {DATA_UI_CONFIG: config, "refresh": refresh, "changes": changes}
+        refresh = StateRefresh(
+            self.hass, "test-entry", self.client, config["functions"]
         )
+        self.entry.runtime_data.refresh = refresh
+        changes = self.entry.runtime_data.changes
         switch = GiraSwitch(
             Mock(entry_id="test-entry"), self.client, config["functions"][0], "hub"
         )
@@ -301,7 +308,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         uid = (await self.client.get_ui_config())["uid"]
         service = (await self.callback_url()).rsplit("/", 1)[0] + "/service"
 
-        async def tick(coordinator: _ConfigChange) -> None:
+        async def tick(coordinator: ConfigChange) -> None:
             _, start, retries = coordinator.hass.loop.call_later.call_args.args
             start(retries)
             await coordinator.task
@@ -320,9 +327,9 @@ class GiraV3Tests(baseline.GiraBaselineTests):
                 async_create_task=asyncio.create_task,
                 config_entries=Mock(async_reload=reload_entry),
             )
-            changes = _ConfigChange(runtime, "test-entry", self.client, stored)
+            changes = ConfigChange(runtime, "test-entry", self.client, stored)
 
-            self.hass.data[DOMAIN]["test-entry"]["changes"] = changes
+            self.entry.runtime_data.changes = changes
             async with self.session.post(
                 service,
                 json={
@@ -351,7 +358,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             await changes.stop()
             self.simulator.error_status = None
         clock.reset_mock()
-        changes = _ConfigChange(runtime, "test-entry", self.client, uid)
+        changes = ConfigChange(runtime, "test-entry", self.client, uid)
         changes.request(project=True)
         self.simulator.error_status = 423
         for _ in range(3):
@@ -365,7 +372,6 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         """HA retries setup without duplicating views, platforms or interval jobs."""
         await self.client.register_client("urn:homeassistant:test")
         url = await self.callback_url()
-        self.hass.data[DOMAIN].clear()
         entry = Mock(
             entry_id="test-entry",
             data={
@@ -389,12 +395,12 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         with (
             patch("custom_components.gira_one.GiraApiClient", return_value=self.client),
             patch(
-                "custom_components.gira_one._async_register_device",
+                "custom_components.gira_one.async_register_device",
                 new=AsyncMock(return_value="hub"),
             ),
-            patch("custom_components.gira_one._async_cleanup_stale_devices"),
+            patch("custom_components.gira_one.async_cleanup_stale_devices"),
             patch(
-                "custom_components.gira_one._async_assign_missing_areas",
+                "custom_components.gira_one.async_assign_missing_areas",
                 # Restored devices exist only after the platforms were set up.
                 side_effect=lambda *_: forward.assert_awaited_once(),
             ) as assign_areas,
@@ -407,14 +413,17 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             patch.object(
                 self.hass,
                 "config_entries",
-                Mock(async_forward_entry_setups=forward),
+                Mock(
+                    async_forward_entry_setups=forward,
+                    async_get_entry=Mock(return_value=entry),
+                ),
                 create=True,
             ),
             patch("custom_components.gira_one.async_track_time_interval") as interval,
         ):
             with self.assertRaisesRegex(ConfigEntryNotReady, "reachable"):
                 await async_setup_entry(self.hass, entry)
-            self.assertNotIn(entry.entry_id, self.hass.data[DOMAIN])
+            self.assertFalse(hasattr(entry, "runtime_data"))
             forward.assert_not_awaited()
             interval.assert_not_called()
             ready = True
@@ -427,7 +436,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
 
     async def test_overlapping_failures_and_unload(self) -> None:
         """One follow-up covers losses mid-read; unload cancels that read."""
-        refresh = _StateRefresh(self.hass, "test-entry", self.client)
+        refresh = StateRefresh(self.hass, "test-entry", self.client, [])
         started = asyncio.Event()
         release = asyncio.Event()
         second = asyncio.Event()
@@ -441,7 +450,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             return {}
 
         with patch(
-            "custom_components.gira_one._async_refresh_states", side_effect=read
+            "custom_components.gira_one.runtime.async_refresh_states", side_effect=read
         ) as reads:
             refresh.request()
             await started.wait()
@@ -459,17 +468,14 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         """Periodic reconciliation obtains current states even without callbacks."""
         await self.client.check_api_availability()
         await self.client.register_client("urn:homeassistant:test")
-        self.hass.data[DOMAIN] = {
-            "test-entry": {
-                DATA_API_CLIENT: self.client,
-                DATA_UI_CONFIG: await self.client.get_ui_config(),
-            }
-        }
+        functions = (await self.client.get_ui_config())["functions"]
         self.simulator.values["aaab"] = "1"
         self.simulator.reject_function_reads = True
         self.simulator.requests.clear()
-        with patch("custom_components.gira_one.async_dispatcher_send") as dispatch:
-            await _async_refresh_states(self.hass, "test-entry", self.client)
+        with patch(
+            "custom_components.gira_one.runtime.async_dispatcher_send"
+        ) as dispatch:
+            await async_refresh_states(self.hass, "test-entry", self.client, functions)
             self.assertEqual(dispatch.call_args.args[-2:], ("aaab", "1"))
         self.assertEqual(
             [(method, path) for method, path, _ in self.simulator.requests],
@@ -480,9 +486,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         """The 51st event sticks locally; other points still deliver in the batch."""
         await self.client.register_client("urn:homeassistant:test")
         await self.register_test_callbacks()
-        self.hass.data[DOMAIN] = {
-            "test-entry": {DATA_UI_CONFIG: await self.client.get_ui_config()}
-        }
+        functions = (await self.client.get_ui_config())["functions"]
         clock = Mock(return_value=0)
         self.simulator.clock = clock
         with patch.object(
@@ -501,8 +505,12 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             await self.simulator.publish_values([{"uid": "aaab", "value": 0}])
             deliver.assert_awaited_once()
             self.simulator.requests.clear()
-            with patch("custom_components.gira_one.async_dispatcher_send") as dispatch:
-                await _async_refresh_states(self.hass, "test-entry", self.client)
+            with patch(
+                "custom_components.gira_one.runtime.async_dispatcher_send"
+            ) as dispatch:
+                await async_refresh_states(
+                    self.hass, "test-entry", self.client, functions
+                )
             self.assertEqual(dispatch.call_args.args[-2:], ("aaab", "0"))
             self.assertEqual(
                 [method for method, _, _ in self.simulator.requests], ["GET"]
@@ -626,13 +634,13 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         with (
             patch("custom_components.gira_one.GiraApiClient", return_value=self.client),
             patch(
-                "custom_components.gira_one._async_register_device",
+                "custom_components.gira_one.async_register_device",
                 new=AsyncMock(return_value="hub"),
             ),
-            patch("custom_components.gira_one._async_cleanup_stale_devices"),
-            patch("custom_components.gira_one._async_assign_missing_areas"),
+            patch("custom_components.gira_one.async_cleanup_stale_devices"),
+            patch("custom_components.gira_one.async_assign_missing_areas"),
             patch(
-                "custom_components.gira_one._async_register_callbacks",
+                "custom_components.gira_one.async_register_callbacks",
                 new=AsyncMock(return_value=True),
             ),
             patch.object(
@@ -664,7 +672,9 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         self.hass.config_entries = Mock(async_reload=reload_entry)
         self.addCleanup(delattr, self.hass, "config_entries")
         polled = len(self.simulator.requests)
-        with patch("custom_components.gira_one.async_dispatcher_send") as dispatch:
+        with patch(
+            "custom_components.gira_one.runtime.async_dispatcher_send"
+        ) as dispatch:
             await scheduled_action(datetime.now(UTC))
             await asyncio.sleep(0)
             await self.hass.async_block_till_done()
@@ -701,12 +711,14 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         await self.client.register_client("urn:homeassistant:test")
         config = await self.client.get_ui_config()
         config["functions"].append({**config["functions"][0], "uid": "aabb"})
-        self.hass.data[DOMAIN] = {"test-entry": {DATA_UI_CONFIG: config}}
+        functions = config["functions"]
         self.simulator.error_status = 429
         self.simulator.error_code = "tooManyRequests"
         self.simulator.requests.clear()
-        with patch("custom_components.gira_one.async_dispatcher_send") as dispatch:
-            await _async_refresh_states(self.hass, "test-entry", self.client)
+        with patch(
+            "custom_components.gira_one.runtime.async_dispatcher_send"
+        ) as dispatch:
+            await async_refresh_states(self.hass, "test-entry", self.client, functions)
         dispatch.assert_not_called()
         self.assertEqual(len(self.simulator.requests), 1)
 
@@ -718,7 +730,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         function["dataPoints"].insert(
             0, {"uid": "bad", "name": "Status", "canRead": True}
         )
-        self.hass.data[DOMAIN] = {"test-entry": {DATA_UI_CONFIG: config}}
+        functions = config["functions"]
         for error, expected in (
             ((401, "invalidAuth"), 1),
             ((404, "uidNotFound"), 1),
@@ -731,9 +743,13 @@ class GiraV3Tests(baseline.GiraBaselineTests):
             self.simulator.point_errors["bad"] = error
             with (
                 self.subTest(error=error),
-                patch("custom_components.gira_one.async_dispatcher_send") as dispatch,
+                patch(
+                    "custom_components.gira_one.runtime.async_dispatcher_send"
+                ) as dispatch,
             ):
-                await _async_refresh_states(self.hass, "test-entry", self.client)
+                await async_refresh_states(
+                    self.hass, "test-entry", self.client, functions
+                )
                 self.assertEqual(dispatch.call_count, expected)
 
     async def test_unusable_ui_config_is_an_error(self) -> None:
@@ -751,16 +767,16 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         """Lost permissions or an empty reply must not wipe areas and names."""
         entry = Mock(entry_id="test-entry", unique_id="hub")
         device = Mock(id="device", identifiers={(DOMAIN, "aaaa")})
-        with patch("custom_components.gira_one.dr") as registry:
+        with patch("custom_components.gira_one.devices.dr") as registry:
             registry.async_entries_for_config_entry.return_value = [device]
             update = registry.async_get.return_value.async_remove_device
-            _async_cleanup_stale_devices(self.hass, entry, {"functions": []})
+            async_cleanup_stale_devices(self.hass, entry, {"functions": []})
             update.assert_not_called()
             config = self.simulator.ui_config("v3")
-            _async_cleanup_stale_devices(self.hass, entry, config)
+            async_cleanup_stale_devices(self.hass, entry, config)
             update.assert_not_called()
             config["functions"].pop(0)
-            _async_cleanup_stale_devices(self.hass, entry, config)
+            async_cleanup_stale_devices(self.hass, entry, config)
             update.assert_called_once_with("device")
 
     async def test_interrupted_response_body_is_a_connection_error(self) -> None:
@@ -800,7 +816,7 @@ class GiraV3Tests(baseline.GiraBaselineTests):
         client = Mock(
             get_ui_config_uid=AsyncMock(side_effect=GiraApiConnectionError("offline"))
         )
-        changes = _ConfigChange(runtime, "test-entry", client, "uid")
+        changes = ConfigChange(runtime, "test-entry", client, "uid")
         changes.request()
         for attempt in range(1, 4):
             _, start, retries = runtime.loop.call_later.call_args.args

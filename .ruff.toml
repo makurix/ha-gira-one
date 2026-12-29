@@ -9,6 +9,7 @@ select = [
 
 ignore = [
     "ANN401",   # Dynamically typed expressions (typing.Any) are disallowed
+    "ARG001",   # unused-function-argument (Home Assistant prescribes the signatures)
     "ARG002",   # unused-method-argument
     "BLE001",   # blind-except
     "COM812",   # incompatible with formatter

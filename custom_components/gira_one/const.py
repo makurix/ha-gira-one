@@ -33,12 +33,6 @@ API_VERSION = "v3"
 API_FALLBACK_VERSION = "v2"
 CLIENT_URN_PREFIX = "urn:homeassistant:gira_one"
 
-# Data
-DATA_API_CLIENT = "api_client"
-DATA_UI_CONFIG = "ui_config"
-DATA_LOCATION_MAP = "location_map"
-DATA_HUB_DEVICE_ID = "hub_device_id"
-
 # Supported Gira function types to HA platforms mapping
 FUNCTION_HUE_LIGHT = "de.gira.schema.functions.Hue.Light"
 GIRA_FUNCTION_TYPE_TO_HA_PLATFORM = {
@@ -109,3 +103,8 @@ EVENT_TYPE_STARTUP = "startup"
 EVENT_TYPE_RESTART = "restart"
 EVENT_TYPE_PROJECT_CONFIG_CHANGED = "projectConfigChanged"
 EVENT_TYPE_UI_CONFIG_CHANGED = "uiConfigChanged"
+
+# --- Dispatcher signals, completed with the entry ID ---
+
+SIGNAL_DATA_UPDATE = f"{DOMAIN}_data_update"
+SIGNAL_AVAILABILITY = f"{DOMAIN}_availability"

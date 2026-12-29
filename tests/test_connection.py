@@ -18,23 +18,19 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 import tests.test_baseline as baseline
-from custom_components.gira_one import (
-    GiraServiceCallbackView,
-    _ServerMonitor,
-    async_setup_entry,
-    button,
-    scene,
-    switch,
-)
+from custom_components.gira_one import async_setup_entry, button, scene, switch
 from custom_components.gira_one.api import (
     GiraApiAuthError,
     GiraApiConnectionError,
     GiraApiRequestError,
 )
+from custom_components.gira_one.callbacks import GiraServiceCallbackView
 from custom_components.gira_one.config_flow import GiraOneConfigFlowHandler
-from custom_components.gira_one.const import DATA_API_CLIENT, DOMAIN
+from custom_components.gira_one.const import DOMAIN
+from custom_components.gira_one.runtime import GiraData, ServerMonitor
 from custom_components.gira_one.sensor import GiraTemperatureSensor
 from dev.mock_gira import TOKEN
+from tests import runtime
 
 FLOW = "custom_components.gira_one.config_flow"
 
@@ -48,8 +44,8 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         self.hass.loop.call_later.side_effect = lambda *_: Mock()
         self.client = Mock(available=True, get_ui_config_uid=AsyncMock())
         self.recovered = Mock()
-        self.monitor = _ServerMonitor(self.hass, "entry", self.client, self.recovered)
-        patcher = patch("custom_components.gira_one.async_dispatcher_send")
+        self.monitor = ServerMonitor(self.hass, "entry", self.client, self.recovered)
+        patcher = patch("custom_components.gira_one.runtime.async_dispatcher_send")
         self.send = patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -116,7 +112,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         self.monitor.check()
         self.assertEqual(self.delays(), [10])
 
-        self.monitor = _ServerMonitor(self.hass, "entry", self.client, self.recovered)
+        self.monitor = ServerMonitor(self.hass, "entry", self.client, self.recovered)
         self.monitor.check()
         self.client.get_ui_config_uid = AsyncMock(side_effect=asyncio.Event().wait)
         self.hass.loop.call_later.call_args.args[1]()
@@ -134,7 +130,9 @@ class LoadedEntryTests(unittest.IsolatedAsyncioTestCase):
     version = "v3"
 
     @asynccontextmanager
-    async def loaded(self, register: AsyncMock | None = None) -> AsyncIterator[dict]:
+    async def loaded(
+        self, register: AsyncMock | None = None
+    ) -> AsyncIterator[GiraData]:
         """Set up an entry; only HA's registries and platforms are replaced."""
         self.simulator.version = self.version
         self.simulator.registered = True
@@ -153,11 +151,11 @@ class LoadedEntryTests(unittest.IsolatedAsyncioTestCase):
         module = "custom_components.gira_one."
         with (
             patch(module + "GiraApiClient", return_value=self.client),
-            patch(module + "_async_register_device", AsyncMock(return_value="hub")),
-            patch(module + "_async_cleanup_stale_devices"),
-            patch(module + "_async_assign_missing_areas"),
+            patch(module + "async_register_device", AsyncMock(return_value="hub")),
+            patch(module + "async_cleanup_stale_devices"),
+            patch(module + "async_assign_missing_areas"),
             patch(
-                module + "_async_register_callbacks",
+                module + "async_register_callbacks",
                 register or AsyncMock(return_value=True),
             ),
             patch(module + "async_track_time_interval") as interval,
@@ -170,19 +168,19 @@ class LoadedEntryTests(unittest.IsolatedAsyncioTestCase):
         ):
             await async_setup_entry(self.hass, self.entry)
             self.tick = interval.call_args.args[1]
-            data = self.hass.data[DOMAIN]["test-entry"]
+            data = self.entry.runtime_data
             yield data
             self.hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
             await self.hass.async_block_till_done()
 
-    async def entities(self, data: dict) -> list:
+    async def entities(self, data: GiraData) -> list:
         """Add one entity of each kind that has its own base class."""
         found = []
         for platform in (switch, button, scene):
             add = Mock()
             await platform.async_setup_entry(self.hass, self.entry, add)
             found.extend(add.call_args.args[0])
-        function = data["ui_config"]["functions"][0]
+        function = data.ui_config["functions"][0]
         found.append(
             GiraTemperatureSensor(
                 self.entry, self.client, function, "aaab", "key", "x", "hub", None
@@ -201,7 +199,7 @@ class LoadedEntryTests(unittest.IsolatedAsyncioTestCase):
         async with self.loaded() as data:
             entities = await self.entities(data)
             self.assertTrue(all(entity.available for entity in entities))
-            monitor = data["monitor"]
+            monitor = data.monitor
             with patch.object(
                 self.session, "request", AsyncMock(side_effect=ClientConnectionError)
             ) as request:
@@ -221,7 +219,7 @@ class LoadedEntryTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
                 request.assert_not_awaited()
 
-            data["refresh"].waiting_for_startup = True
+            data.refresh.waiting_for_startup = True
             self.simulator.values["aaab"] = "1"
             self.simulator.requests.clear()
             monitor.timer.cancel()
@@ -230,7 +228,7 @@ class LoadedEntryTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
             await self.hass.async_block_till_done()
             self.assertTrue(all(entity.available for entity in entities))
-            self.assertFalse(data["refresh"].waiting_for_startup)
+            self.assertFalse(data.refresh.waiting_for_startup)
             self.assertTrue(entities[0].is_on)
             self.assertIn(
                 f"/api/{self.version}/uiconfig/uid",
@@ -244,21 +242,21 @@ class LoadedEntryTests(unittest.IsolatedAsyncioTestCase):
                 self.simulator.error_status = status
                 with self.assertRaises(GiraApiRequestError):
                     await self.client.get_ui_config_uid()
-                self.assertEqual(data["monitor"].timer is not None, suspicious)
-            data["monitor"].stop()
+                self.assertEqual(data.monitor.timer is not None, suspicious)
+            data.monitor.stop()
 
     async def test_shutdown_ends_probing(self) -> None:
         """A failing cleanup request must not schedule another probe."""
         async with self.loaded() as data:
-            data["monitor"].check()
-            timer = data["monitor"].timer
+            data.monitor.check()
+            timer = data.monitor.timer
             request = AsyncMock(side_effect=ClientConnectionError)
             with patch.object(self.session, "request", request):
                 self.hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
                 await self.hass.async_block_till_done()
             request.assert_awaited()
             self.assertTrue(timer.cancelled())
-            self.assertIs(data["monitor"].timer, timer)
+            self.assertIs(data.monitor.timer, timer)
 
     async def test_rejected_token_reloads_once(self) -> None:
         """Setup registers again, so the dialog is not opened from here."""
@@ -273,7 +271,7 @@ class LoadedEntryTests(unittest.IsolatedAsyncioTestCase):
             for _ in range(2):
                 with self.assertRaises(GiraApiAuthError):
                     await self.client.set_value("aaab", 1)
-            data["changes"].request()
+            data.changes.request()
             await asyncio.sleep(0.05)
             self.reload.assert_called_once_with("test-entry")
             self.entry.async_start_reauth.assert_not_called()
@@ -296,12 +294,12 @@ class LoadedEntryTests(unittest.IsolatedAsyncioTestCase):
     async def test_lost_startup_event_does_not_block_reads(self) -> None:
         """The regular interval confirms readiness on every API version."""
         async with self.loaded() as data:
-            await data["refresh"].restart()
+            await data.refresh.restart()
             self.simulator.requests.clear()
             await self.tick(datetime.now(UTC))
             await asyncio.sleep(0)
             await self.hass.async_block_till_done()
-            self.assertFalse(data["refresh"].waiting_for_startup)
+            self.assertFalse(data.refresh.waiting_for_startup)
             self.assertIn(
                 f"/api/{self.version}/values/aaab",
                 [path for _, path, _ in self.simulator.requests],
@@ -323,12 +321,12 @@ class CallbackStatusTests(unittest.IsolatedAsyncioTestCase):
         for known, data, status in (
             (True, {}, 503),
             (False, {}, 404),
-            (True, {"entry": {DATA_API_CLIENT: Mock(token=TOKEN)}}, 404),
+            (True, {"runtime_data": runtime(client=Mock(token=TOKEN))}, 404),
         ):
             with self.subTest(known=known, data=data):
-                hass = Mock(data={DOMAIN: data})
+                hass = Mock()
                 hass.config_entries.async_get_entry.return_value = (
-                    Mock() if known else None
+                    SimpleNamespace(**data) if known else None
                 )
                 view = GiraServiceCallbackView(hass, "entry")
                 self.assertEqual((await view.post(request)).status, status)
