@@ -143,7 +143,6 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
         creds = {key: self.entry.data[key] for key in ("host", "username", "password")}
         validated = {
             "title": "Gira",
-            "unique_id": "test",
             "client_id": "client",
             "access_token": "example",
         }
@@ -152,10 +151,11 @@ class CallbackSetupTests(unittest.IsolatedAsyncioTestCase):
                 "custom_components.gira_one.config_flow._async_validate_input",
                 new=AsyncMock(return_value=validated),
             ),
-            patch.object(flow, "async_set_unique_id", new_callable=AsyncMock),
+            patch.object(flow, "async_set_unique_id", AsyncMock()) as set_unique_id,
             patch.object(flow, "async_create_entry") as create,
         ):
             await flow.async_step_user(creds)
+            set_unique_id.assert_awaited_once_with(creds["host"])
             self.assertNotIn(CONF_CALLBACK_URL, create.call_args.kwargs["data"])
             self.hass.config.internal_url = None
             await flow.async_step_user(

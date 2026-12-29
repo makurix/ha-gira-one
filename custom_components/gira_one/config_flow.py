@@ -145,21 +145,10 @@ async def _async_validate_input(
     else:
         title = host
 
-    # Prefer a stable device identifier over the host for the unique_id.
-    # Fall back to the host if none is advertised by the server.
-    unique_id = (
-        server_info.get("deviceId")
-        or server_info.get("serialNumber")
-        or server_info.get("uid")
-        or host
-    )
-
     return {
         "title": title,
-        "unique_id": str(unique_id),
         "client_id": client_id,
         "access_token": token,
-        "server_info": server_info,
         "api_client": api_client,
     }
 
@@ -197,7 +186,8 @@ class GiraOneConfigFlowHandler(ConfigFlow, domain=DOMAIN):
                 _LOGGER.debug("Validation failed during setup: %s", err)
                 errors["base"] = _form_error(err)
             else:
-                await self.async_set_unique_id(validated["unique_id"])
+                # Gira reports no server ID; a later address change keeps this one.
+                await self.async_set_unique_id(host)
                 return self.async_create_entry(
                     title=validated["title"],
                     data={
