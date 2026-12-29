@@ -11,6 +11,9 @@
         },
         "description": "Automatisch ermittelte HTTPS-Adresse: **{detected_url}**. Ein Strich bedeutet, dass keine Adresse gefunden wurde.",
         "data_description": {
+          "host": "IP-Adresse oder Name des Gira One Servers im Heimnetz.",
+          "username": "Benutzerkonto auf dem Gira One Server mit Zugriff auf die Geräte, die du steuern willst.",
+          "password": "Passwort dieses Benutzers. Home Assistant speichert es, um sich bei Bedarf neu anzumelden.",
           "callback_url": "Für die automatische Erkennung leer lassen. Bei Bedarf die vom Gira-Server erreichbare HTTPS-Adresse von Home Assistant mit optionalem Port eingeben. Die Callback-Pfade werden automatisch ergänzt."
         }
       },
@@ -20,6 +23,10 @@
         "data": {
           "username": "Benutzername",
           "password": "Passwort"
+        },
+        "data_description": {
+          "username": "Benutzerkonto auf dem Gira One Server mit Zugriff auf die Geräte, die du steuern willst.",
+          "password": "Passwort dieses Benutzers. Home Assistant speichert es, um sich bei Bedarf neu anzumelden."
         }
       },
       "reconfigure": {
