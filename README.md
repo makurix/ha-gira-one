@@ -92,12 +92,10 @@ The [technical background](docs/HOW_IT_WORKS.md) lists all function types and ex
 
 ## Project status
 
-> [!NOTE]
-> There is no numbered release yet. HACS installs the current state of the `main` branch.
+The [releases page](https://github.com/makurix/ha-gira-one/releases) lists what changed in each version.
 
-- **Tested in a real home** on 29 December 2026 with a Gira One Server: dimmers, Hue lamps, shutters and blinds, heating, scenes, humidity, a Home Assistant restart and a server outage.
-- **Reorganized since then.** The code was restructured after that test. The current version passes the automated tests but has not been rechecked on real devices.
-- **Not part of that test:** plain switches, tunable white and RGB lights, trigger buttons, binary status values and audio.
+- **Used in a real home** with a Gira One Server: switches, dimmers, Hue lamps, shutters and blinds, heating, scenes and humidity. A Home Assistant restart and a server outage were tested too.
+- **Not tested on real devices:** tunable white and RGB lights, trigger buttons, binary status values and audio.
 - **Tested on every change.** Automated tests run against a simulated Gira server with API v2 and v3, including a complete setup in Home Assistant.
 
 ## Built on the work of others

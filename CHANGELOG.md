@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.3.0](https://github.com/makurix/ha-gira-one/releases/tag/v1.3.0) (2027-01-01)
+
+First release of this fork. It builds on the work of [tbsv](https://github.com/tbsv/ha-gira-one) and [TheLuBu](https://github.com/TheLuBu/ha-gira-one), up to version 1.2.0-beta.2. Thank you both!
+
+### Features
+
+* support Philips Hue lamps from the Gira project, with brightness, color and color temperature
+* show devices as unavailable while the server does not respond, and recover on their own
+* change the server address later without losing devices
+* use temperature limits and steps from the Gira project, and offer only heating modes that can be set
+* place every new device in its Gira room
+* record humidity readings with long-term statistics
+* read states in fewer requests and prefer the home network for updates from Gira
+
+### Bug Fixes
+
+* keep the brightness when the color of a light changes
+* dim color lights that have no brightness point in the Gira project
+* offer only controls that the Gira project allows to be written
+* stop shutters and blinds from staying in "opening" or "closing"
+* apply the heating mode when it is set together with a temperature
+* keep devices when the server answers only partially
+* remove scenes that were deleted in the Gira project
+* log in again with the stored account when the server no longer accepts the access token
+
+### Requirements
+
+* Home Assistant 2026.11 or newer
+* one Gira One Server per Home Assistant
+
 ## [1.2.0-beta.2](https://github.com/TheLuBu/ha-gira-one/compare/v1.1.0-beta.2...v1.2.0-beta.2) (2026-11-26)
 
 
